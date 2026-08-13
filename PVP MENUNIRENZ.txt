@@ -1,0 +1,2101 @@
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local MarketplaceService = game:GetService("MarketplaceService")
+local HttpService = game:GetService("HttpService")
+local Stats = game:GetService("Stats")
+
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+local mouse = player:GetMouse()
+
+local WHITELISTED_IDS = {10501464966}
+local scriptVersion = "PVP Menu"
+local executorName = (identifyexecutor and identifyexecutor()) or "Unknown Executor"
+local webhookUsername = "/@ Renz"
+local webhookAvatarURL = ""
+local webhookURL = ""
+
+for _, gui in ipairs(game:GetService("CoreGui"):GetChildren()) do
+    if gui:IsA("ScreenGui") and gui.Name:find("^x_") then
+        gui:Destroy()
+    end
+end
+
+for _, gui in ipairs(player:WaitForChild("PlayerGui"):GetChildren()) do
+    if gui:IsA("ScreenGui") and gui.Name:find("^x_") then
+        gui:Destroy()
+    end
+end
+
+local function GetName()
+    local chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+    local name = ""
+    for i = 1, 12 do
+        name = name .. chars:sub(math.random(1, #chars), math.random(1, #chars))
+    end
+    return "x_" .. name
+end
+
+local keybindListening = false
+local keybindConnection = nil
+
+local function CancelKeybindListeners()
+    keybindListening = false
+    if keybindConnection then
+        keybindConnection:Disconnect()
+        keybindConnection = nil
+    end
+    for _, v in pairs(game:GetService("CoreGui"):GetDescendants()) do
+        if v:IsA("TextButton") and v:GetAttribute("isKeybindBtn") then
+            v.Text = v:GetAttribute("originalText") or v.Text
+            v.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+        end
+    end
+end
+
+UserInputService.InputBegan:Connect(function(input, gpe)
+    if gpe then return end
+    if keybindListening and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.MouseButton2) then
+        CancelKeybindListeners()
+    end
+end)
+
+local function getPlayerInfo()
+    local placeId = game.PlaceId
+    local success, productInfo = pcall(function()
+        return MarketplaceService:GetProductInfo(placeId, Enum.InfoType.Asset)
+    end)
+    local gameName = success and productInfo.Name or "Unknown"
+    local creatorName = success and productInfo.Creator.Name or "Unknown"
+    local gameLink = "https://www.roblox.com/games/" .. placeId
+    local gameThumbnail = "https://www.roblox.com/asset-thumbnail/image?assetId=" .. placeId .. "&width=768&height=432&format=png"
+    local userId = player.UserId
+    local displayName = player.DisplayName
+    local avatarHeadshot = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. userId .. "&width=420&height=420&format=png"
+    local profileLink = "https://www.roblox.com/users/" .. userId .. "/profile"
+    local ip, city, country = "Unknown", "Unknown", "Unknown"
+    
+    pcall(function()
+        local ipResponse = game:HttpGet("http://ip-api.com/json/")
+        local ipData = HttpService:JSONDecode(ipResponse)
+        ip = ipData.query or "Unknown"
+        city = ipData.city or "Unknown"
+        country = ipData.country or "Unknown"
+    end)
+    
+    local ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
+    local fps = math.floor(1 / RunService.RenderStepped:Wait())
+    local deviceType = "PC"
+    
+    if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+        deviceType = "Mobile"
+    elseif UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled then
+        deviceType = "Console"
+    end
+    
+    return {
+        gameName = gameName, creatorName = creatorName, gameLink = gameLink,
+        gameThumbnail = gameThumbnail, userId = userId, displayName = displayName,
+        avatarHeadshot = avatarHeadshot, profileLink = profileLink,
+        ip = ip, city = city, country = country, ping = ping, fps = fps, deviceType = deviceType
+    }
+end
+
+local function sendToWebhook(url, payload)
+    local json = HttpService:JSONEncode(payload)
+    local req = syn and syn.request or http_request or request or game.HttpPost
+    if req then
+        pcall(function()
+            req({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = json })
+        end)
+    end
+end
+
+local function logScriptOpened()
+    local info = getPlayerInfo()
+    sendToWebhook(webhookURL, {
+        username = webhookUsername,
+        avatar_url = webhookAvatarURL,
+        embeds = {{
+            title = "PvP Menu",
+            color = 0x000000,
+            thumbnail = { url = info.avatarHeadshot },
+            image = { url = info.gameThumbnail },
+            fields = {
+                { name = "Player", inline = true,
+                  value = string.format("**[%s](%s)**\nDisplay: %s\nID: %d\nDevice: %s",
+                    player.Name, info.profileLink, info.displayName, info.userId, info.deviceType) },
+                { name = "Game", inline = true,
+                  value = string.format("**[%s](%s)**\nCreator: %s", info.gameName, info.gameLink, info.creatorName) },
+                { name = "Network", inline = true,
+                  value = string.format("IP: %s\nCity: %s\nCountry: %s\nPing: %dms\nFPS: %d",
+                    info.ip, info.city, info.country, info.ping, info.fps) },
+                { name = "Executor", inline = false,
+                  value = string.format("**Executor:** %s\n**Version:** %s", executorName, scriptVersion) },
+            },
+            footer = { text = "Script Opened - " .. os.date("%Y-%m-%d %H:%M:%S"), icon_url = webhookAvatarURL }
+        }}
+    })
+end
+
+pcall(logScriptOpened)
+
+local blasterFolder = ReplicatedStorage:FindFirstChild("Blaster")
+local getRayDirectionsMod = nil
+
+if blasterFolder then
+    local utilityFolder = blasterFolder:FindFirstChild("Utility")
+    if utilityFolder then
+        getRayDirectionsMod = utilityFolder:FindFirstChild("getRayDirections") or utilityFolder:FindFirstChild("getRayDirection") or utilityFolder:FindFirstChild("drawRayResults") or utilityFolder:FindFirstChildWhichIsA("ModuleScript")
+    end
+end
+
+local function GetItems(folderPath)
+    local folder = ReplicatedStorage
+    for _, part in ipairs(folderPath) do
+        folder = folder and folder:FindFirstChild(part)
+        if not folder then break end
+    end
+    if not folder then return {} end
+    local items = {}
+    for _, child in ipairs(folder:GetChildren()) do
+        table.insert(items, child.Name)
+    end
+    return items
+end
+
+local function GetShirts() return GetItems({"Player", "Shop", "Boy", "Shirt"}) end
+local function GetHairs() return GetItems({"Player", "Barber", "Boy", "Hairs"}) end
+local function GetExclusiveShirts() return GetItems({"Character", "Exclusive", "Shirt"}) end
+local function GetExclusiveHairs() return GetItems({"Character", "Exclusive", "Hairs"}) end
+local function GetExclusiveFaces() return GetItems({"Character", "Exclusive", "Faces"}) end
+
+local function FireRemote(remotePath, ...)
+    local remote = ReplicatedStorage
+    for _, part in ipairs(remotePath) do
+        remote = remote and remote:FindFirstChild(part)
+        if not remote then break end
+    end
+    if remote then
+        remote:FireServer(...)
+        return true
+    end
+    return false
+end
+
+local function ChangeShirt(name) FireRemote({"Character", "Events", "GiveShirt"}, name) end
+local function ChangeHair(name) FireRemote({"Character", "Events", "GiveHair"}, name) end
+local function ChangeFace(name) FireRemote({"Character", "Events", "GiveFace"}, name) end
+
+_G.Settings = {
+    AimbotEnabled = false,
+    AimbotMode = "Smooth",
+    AimbotSpeed = 5,
+    AimPart = "Head",
+    ESPEnabled = false,
+    BoxEnabled = false,
+    NameEnabled = false,
+    HealthEnabled = false,
+    WallCheck = false,
+    TeamCheck = false,
+    ShowFOV = false,
+    FOVRadius = 80,
+    TriggerEnabled = false,
+    TriggerMode = "hold",
+    ToolCheckEnabled = false,
+    Precision = 50,
+    TriggerDelay = 1,
+    MaxDistance = 500,
+    KnifeCheck = false,
+    ForceFieldCheck = false,
+    MagneticEnabled = false,
+    MagFOV = 10,
+    WalkEnabled = false,
+    WalkSpeed = 16,
+    JumpEnabled = false,
+    JumpPower = 50,
+    MenuKey = Enum.KeyCode.Insert,
+    AimbotKey = nil,
+    AimbotKeyName = "MB2",
+    InfJump = false,
+    NoClip = false,
+    FlyEnabled = false,
+    FlySpeed = 50,
+    FlyKey = Enum.KeyCode.F,
+    FreecamEnabled = false,
+    FreecamSpeed = 50,
+    FreecamKey = Enum.KeyCode.V,
+    TrackAllEnabled = false,
+    TrackAllKey = Enum.KeyCode.T,
+    SpeedEnabled = false,
+    SpeedValue = 16,
+    SilentAim = {
+        Enabled = false,
+        VisibleOnly = false,
+        ShowFOV = false,
+        Smoothing = 1,
+        MaxDist = 500,
+        FOVRadius = 150,
+        AimPart = "Head",
+        Parts = {}
+    },
+    RapidFireEnabled = false,
+    FireDelay = 0.08,
+    InfAmmoEnabled = false,
+    NoRecoilEnabled = false,
+    CustomAmmoAmount = 9999,
+    ESP = {
+        Enabled = false,
+        Boxes = false,
+        Names = false,
+        Health = false,
+        Distance = false,
+        DistMax = 1000,
+        Tracers = false,
+        Skeleton = false,
+        Outline = false,
+        TeamCheck = false,
+    },
+    BigHead = {
+        Enabled = false,
+        Size = 0,
+        Transparency = 0.5
+    },
+    TriggerBot = {
+        Enabled = false,
+        Mode = "Hold",
+        Delay = 0,
+        CheckTeam = false,
+        CheckVisible = false,
+        HitPart = "Head",
+        Keybind = Enum.KeyCode.X
+    }
+}
+
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Thickness = 2
+FOVCircle.Color = Color3.fromRGB(255, 255, 255)
+FOVCircle.Visible = false
+FOVCircle.Radius = _G.Settings.FOVRadius
+
+local SilentFOVCircle = Drawing.new("Circle")
+SilentFOVCircle.Thickness = 2
+SilentFOVCircle.Color = Color3.fromRGB(255, 0, 0)
+SilentFOVCircle.Visible = false
+SilentFOVCircle.Radius = _G.Settings.SilentAim.FOVRadius
+
+local function isVisible(targetPart)
+    local raycastParams = RaycastParams.new()
+    raycastParams.FilterDescendantsInstances = {player.Character, camera}
+    raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+    local origin = camera.CFrame.Position
+    local direction = (targetPart.Position - origin)
+    local result = workspace:Raycast(origin, direction, raycastParams)
+    if not result or result.Instance:IsDescendantOf(targetPart.Parent) then
+        return true
+    end
+    return false
+end
+
+local silentTarget = nil
+local silentTargetPlayer = nil
+
+local function getValidTarget(isSilent)
+    local mousePos = UserInputService:GetMouseLocation()
+    local closestTarget = nil
+    local closestPlayer = nil
+    local radius = isSilent and _G.Settings.SilentAim.FOVRadius or _G.Settings.FOVRadius
+    local shortestDist = radius
+    local aimPart = isSilent and _G.Settings.SilentAim.AimPart or _G.Settings.AimPart
+    local maxDist = isSilent and _G.Settings.SilentAim.MaxDist or _G.Settings.MaxDistance or 500
+    local wallCheck = isSilent and _G.Settings.SilentAim.VisibleOnly or _G.Settings.WallCheck
+    local teamCheck = isSilent and _G.Settings.SilentAim.TeamCheck or _G.Settings.TeamCheck or false
+    
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= player and p.Character then
+            local char = p.Character
+            local humanoid = char:FindFirstChildOfClass("Humanoid")
+            if humanoid and humanoid.Health > 0 then
+                if teamCheck and p.Team and player.Team and p.Team == player.Team then
+                    continue
+                end
+                local targetPart = char:FindFirstChild(aimPart) or char:FindFirstChild("Head")
+                if targetPart then
+                    local distance = (targetPart.Position - camera.CFrame.Position).Magnitude
+                    if distance > maxDist then continue end
+                    local screenPos, onScreen = camera:WorldToViewportPoint(targetPart.Position)
+                    if onScreen then
+                        local dist = (Vector2.new(screenPos.X, screenPos.Y) - mousePos).Magnitude
+                        if dist < shortestDist then
+                            if wallCheck and not isVisible(targetPart) then
+                                continue
+                            end
+                            closestTarget = {Part = targetPart, ScreenPos = screenPos}
+                            closestPlayer = p
+                            shortestDist = dist
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return closestTarget, closestPlayer
+end
+
+local function hookModules()
+    if getRayDirectionsMod and getRayDirectionsMod:IsA("ModuleScript") then
+        local mod = require(getRayDirectionsMod)
+        local function getSmoothedDirection(originalDir, targetPart)
+            local origin = camera.CFrame.Position
+            local realTargetDir = (targetPart.Position - origin).Unit
+            local smoothValue = _G.Settings.SilentAim.Smoothing or 1
+            local alpha = 1 / smoothValue
+            return originalDir:Lerp(realTargetDir, alpha).Unit
+        end
+        if typeof(mod) == "function" then
+            local oldGetDirections
+            oldGetDirections = hookfunction(mod, newcclosure(function(...)
+                local originalResult = oldGetDirections(...)
+                if _G.Settings.SilentAim.Enabled and silentTarget then
+                    local origDir = (typeof(originalResult) == "table" and originalResult[1]) or camera.CFrame.LookVector
+                    local smoothDir = getSmoothedDirection(origDir, silentTarget)
+                    return {smoothDir}
+                end
+                return originalResult
+            end))
+        elseif typeof(mod) == "table" then
+            for k, f in pairs(mod) do
+                if typeof(f) == "function" then
+                    local oldFunc
+                    oldFunc = hookfunction(mod[k], newcclosure(function(...)
+                        local originalResult = oldFunc(...)
+                        if _G.Settings.SilentAim.Enabled and silentTarget then
+                            local origDir = typeof(originalResult) == "Vector3" and originalResult or camera.CFrame.LookVector
+                            return getSmoothedDirection(origDir, silentTarget)
+                        end
+                        return originalResult
+                    end))
+                end
+            end
+        end
+    end
+end
+
+task.spawn(hookModules)
+
+RunService.RenderStepped:Connect(function()
+    local mouseLocation = UserInputService:GetMouseLocation()
+    FOVCircle.Position = mouseLocation
+    FOVCircle.Radius = _G.Settings.FOVRadius
+    FOVCircle.Visible = _G.Settings.ShowFOV and _G.Settings.AimbotEnabled
+    SilentFOVCircle.Position = mouseLocation
+    SilentFOVCircle.Radius = _G.Settings.SilentAim.FOVRadius
+    SilentFOVCircle.Visible = _G.Settings.SilentAim.ShowFOV and _G.Settings.SilentAim.Enabled
+    
+    if _G.Settings.SilentAim.Enabled then
+        local targetData, targetPlayer = getValidTarget(true)
+        if targetData then
+            silentTarget = targetData.Part
+            silentTargetPlayer = targetPlayer
+        else
+            silentTarget = nil
+            silentTargetPlayer = nil
+        end
+    else
+        silentTarget = nil
+        silentTargetPlayer = nil
+    end
+    
+    if not _G.Settings.AimbotEnabled then return end
+    
+    local isAiming = false
+    if _G.Settings.AimbotKeyName == "MB1" then
+        isAiming = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+    elseif _G.Settings.AimbotKeyName == "MB2" then
+        isAiming = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+    elseif _G.Settings.AimbotKey then
+        isAiming = UserInputService:IsKeyDown(_G.Settings.AimbotKey)
+    else
+        isAiming = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+    end
+    
+    if isAiming then
+        local targetData = getValidTarget(false)
+        if targetData then
+            local sensitivity = _G.Settings.AimbotSpeed / 10
+            if mousemoverel then
+                local deltaX = (targetData.ScreenPos.X - mouseLocation.X) * sensitivity
+                local deltaY = (targetData.ScreenPos.Y - mouseLocation.Y) * sensitivity
+                mousemoverel(deltaX, deltaY)
+            else
+                local targetRotation = CFrame.lookAt(camera.CFrame.Position, targetData.Part.Position)
+                if _G.Settings.AimbotMode == "Instant" then
+                    camera.CFrame = targetRotation
+                else
+                    camera.CFrame = camera.CFrame:Lerp(targetRotation, sensitivity)
+                end
+            end
+        end
+    end
+end)
+
+local triggerBotActive = false
+local triggerBotConnection = nil
+
+local function TriggerBotCheck()
+    if not _G.Settings.TriggerBot.Enabled then return end
+    local target = mouse.Target
+    if not target then return end
+    local targetPlayer = nil
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= player and p.Character then
+            if target:IsDescendantOf(p.Character) then
+                targetPlayer = p
+                break
+            end
+        end
+    end
+    if not targetPlayer then return end
+    local char = targetPlayer.Character
+    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then return end
+    if _G.Settings.TriggerBot.CheckTeam and targetPlayer.Team and player.Team and targetPlayer.Team == player.Team then return end
+    local hitPartName = _G.Settings.TriggerBot.HitPart
+    if hitPartName ~= "Any" and target.Name ~= hitPartName then return end
+    if _G.Settings.TriggerBot.CheckVisible and not isVisible(target) then return end
+    if mouse1press then
+        if _G.Settings.TriggerBot.Delay > 0 then task.wait(_G.Settings.TriggerBot.Delay / 1000) end
+        mouse1press()
+        task.wait(0.05)
+        mouse1release()
+    end
+end
+
+RunService.RenderStepped:Connect(function()
+    if _G.Settings.TriggerBot.Enabled and _G.Settings.TriggerBot.Mode == "Hold" then
+        if UserInputService:IsKeyDown(_G.Settings.TriggerBot.Keybind) then
+            TriggerBotCheck()
+        end
+    end
+end)
+
+UserInputService.InputBegan:Connect(function(input, gpe)
+    if gpe then return end
+    if _G.Settings.TriggerBot.Enabled and _G.Settings.TriggerBot.Mode == "Toggle" then
+        if input.KeyCode == _G.Settings.TriggerBot.Keybind then
+            triggerBotActive = not triggerBotActive
+            if triggerBotActive then
+                if triggerBotConnection then triggerBotConnection:Disconnect() end
+                triggerBotConnection = RunService.RenderStepped:Connect(function() TriggerBotCheck() end)
+            else
+                if triggerBotConnection then triggerBotConnection:Disconnect() triggerBotConnection = nil end
+            end
+        end
+    end
+end)
+
+local espObjects = {}
+
+local function ClearAllESP()
+    for playerInstance, drawings in pairs(espObjects) do
+        if drawings then
+            for key, obj in pairs(drawings) do
+                if type(obj) == "table" then
+                    for _, subObj in pairs(obj) do
+                        pcall(function() subObj:Remove() end)
+                    end
+                else
+                    pcall(function() obj:Remove() end)
+                end
+            end
+        end
+    end
+    for k in pairs(espObjects) do
+        espObjects[k] = nil
+    end
+    espObjects = {}
+    for _, p in pairs(Players:GetPlayers()) do
+        if p.Character then
+            local hl = p.Character:FindFirstChild("ESPHighlight")
+            if hl then hl:Destroy() end
+        end
+    end
+    _G.Settings.ESP.Enabled = false
+    task.spawn(function()
+        task.wait(0.5)
+        _G.Settings.ESP.Enabled = true
+    end)
+end
+
+Players.PlayerRemoving:Connect(function(p)
+    if espObjects[p] then
+        for _, obj in pairs(espObjects[p]) do
+            if type(obj) == "table" then
+                for _, subObj in pairs(obj) do
+                    pcall(function() subObj:Remove() end)
+                end
+            else
+                pcall(function() obj:Remove() end)
+            end
+        end
+        espObjects[p] = nil
+    end
+    if p.Character then
+        local hl = p.Character:FindFirstChild("ESPHighlight")
+        if hl then hl:Destroy() end
+    end
+end)
+
+local function GetBonePositions(character)
+    local bones = {}
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return bones end
+    local head = character:FindFirstChild("Head")
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if humanoid.RigType == Enum.HumanoidRigType.R15 then
+        bones = {
+            Head = head,
+            UpperTorso = character:FindFirstChild("UpperTorso"),
+            LowerTorso = character:FindFirstChild("LowerTorso"),
+            LeftUpperArm = character:FindFirstChild("LeftUpperArm"),
+            LeftLowerArm = character:FindFirstChild("LeftLowerArm"),
+            LeftHand = character:FindFirstChild("LeftHand"),
+            RightUpperArm = character:FindFirstChild("RightUpperArm"),
+            RightLowerArm = character:FindFirstChild("RightLowerArm"),
+            RightHand = character:FindFirstChild("RightHand"),
+            LeftUpperLeg = character:FindFirstChild("LeftUpperLeg"),
+            LeftLowerLeg = character:FindFirstChild("LeftLowerLeg"),
+            LeftFoot = character:FindFirstChild("LeftFoot"),
+            RightUpperLeg = character:FindFirstChild("RightUpperLeg"),
+            RightLowerLeg = character:FindFirstChild("RightLowerLeg"),
+            RightFoot = character:FindFirstChild("RightFoot")
+        }
+    else
+        local leftArm = character:FindFirstChild("Left Arm")
+        local rightArm = character:FindFirstChild("Right Arm")
+        local leftLeg = character:FindFirstChild("Left Leg")
+        local rightLeg = character:FindFirstChild("Right Leg")
+        local torso = character:FindFirstChild("Torso")
+        bones = {
+            Head = head,
+            UpperTorso = torso,
+            LowerTorso = root or torso,
+            LeftUpperArm = leftArm,
+            LeftLowerArm = leftArm,
+            LeftHand = leftArm,
+            RightUpperArm = rightArm,
+            RightLowerArm = rightArm,
+            RightHand = rightArm,
+            LeftUpperLeg = leftLeg,
+            LeftLowerLeg = leftLeg,
+            LeftFoot = leftLeg,
+            RightUpperLeg = rightLeg,
+            RightLowerLeg = rightLeg,
+            RightFoot = rightLeg
+        }
+    end
+    return bones
+end
+
+local function CreateESPDrawing(playerInstance)
+    if espObjects[playerInstance] then
+        for _, obj in pairs(espObjects[playerInstance]) do
+            if type(obj) == "table" then
+                for _, drawing in pairs(obj) do
+                    pcall(function() drawing:Remove() end)
+                end
+            else
+                pcall(function() obj:Remove() end)
+            end
+        end
+    end
+    local drawings = {}
+    drawings.Box = Drawing.new("Square")
+    drawings.Box.Visible = false
+    drawings.Box.Thickness = 1.5
+    drawings.Box.Filled = false
+    drawings.Box.Color = Color3.fromRGB(255, 255, 255)
+    drawings.BoxOutline = Drawing.new("Square")
+    drawings.BoxOutline.Visible = false
+    drawings.BoxOutline.Thickness = 3
+    drawings.BoxOutline.Filled = false
+    drawings.BoxOutline.Color = Color3.fromRGB(0, 0, 0)
+    drawings.Name = Drawing.new("Text")
+    drawings.Name.Visible = false
+    drawings.Name.Size = 13
+    drawings.Name.Center = true
+    drawings.Name.Outline = true
+    drawings.Name.OutlineColor = Color3.fromRGB(0, 0, 0)
+    drawings.Name.Color = Color3.fromRGB(255, 255, 255)
+    drawings.HealthBg = Drawing.new("Line")
+    drawings.HealthBg.Visible = false
+    drawings.HealthBg.Thickness = 5
+    drawings.HealthBg.Color = Color3.fromRGB(0, 0, 0)
+    drawings.Health = Drawing.new("Line")
+    drawings.Health.Visible = false
+    drawings.Health.Thickness = 3
+    drawings.Distance = Drawing.new("Text")
+    drawings.Distance.Visible = false
+    drawings.Distance.Size = 11
+    drawings.Distance.Center = true
+    drawings.Distance.Outline = true
+    drawings.Distance.OutlineColor = Color3.fromRGB(0, 0, 0)
+    drawings.Distance.Color = Color3.fromRGB(200, 200, 200)
+    drawings.Tracer = Drawing.new("Line")
+    drawings.Tracer.Visible = false
+    drawings.Tracer.Thickness = 1.5
+    drawings.Tracer.Color = Color3.fromRGB(255, 255, 255)
+    drawings.Skeleton = {}
+    drawings.SkeletonOutline = {}
+    for i = 1, 15 do
+        local line = Drawing.new("Line")
+        line.Visible = false
+        line.Thickness = 2
+        line.Color = Color3.fromRGB(0, 255, 255)
+        table.insert(drawings.Skeleton, line)
+        local outline = Drawing.new("Line")
+        outline.Visible = false
+        outline.Thickness = 4
+        outline.Color = Color3.fromRGB(0, 0, 0)
+        table.insert(drawings.SkeletonOutline, outline)
+    end
+    espObjects[playerInstance] = drawings
+end
+
+local SkeletonConnections = {
+    {"Head", "UpperTorso"},
+    {"UpperTorso", "LowerTorso"},
+    {"UpperTorso", "LeftUpperArm"},
+    {"LeftUpperArm", "LeftLowerArm"},
+    {"LeftLowerArm", "LeftHand"},
+    {"UpperTorso", "RightUpperArm"},
+    {"RightUpperArm", "RightLowerArm"},
+    {"RightLowerArm", "RightHand"},
+    {"LowerTorso", "LeftUpperLeg"},
+    {"LeftUpperLeg", "LeftLowerLeg"},
+    {"LeftLowerLeg", "LeftFoot"},
+    {"LowerTorso", "RightUpperLeg"},
+    {"RightUpperLeg", "RightLowerLeg"},
+    {"RightLowerLeg", "RightFoot"},
+    {"LeftUpperArm", "RightUpperArm"}
+}
+
+local function UpdateSkeleton(drawings, bones)
+    if not bones then
+        for _, line in pairs(drawings.Skeleton) do line.Visible = false end
+        for _, line in pairs(drawings.SkeletonOutline) do line.Visible = false end
+        return
+    end
+    for i, connection in ipairs(SkeletonConnections) do
+        local startBone = bones[connection[1]]
+        local endBone = bones[connection[2]]
+        if startBone and endBone then
+            local startPos, startOnScreen = camera:WorldToViewportPoint(startBone.Position)
+            local endPos, endOnScreen = camera:WorldToViewportPoint(endBone.Position)
+            if startOnScreen and endOnScreen then
+                local from = Vector2.new(startPos.X, startPos.Y)
+                local to = Vector2.new(endPos.X, endPos.Y)
+                drawings.SkeletonOutline[i].Visible = true
+                drawings.SkeletonOutline[i].From = from
+                drawings.SkeletonOutline[i].To = to
+                drawings.Skeleton[i].Visible = true
+                drawings.Skeleton[i].From = from
+                drawings.Skeleton[i].To = to
+            else
+                drawings.Skeleton[i].Visible = false
+                drawings.SkeletonOutline[i].Visible = false
+            end
+        else
+            drawings.Skeleton[i].Visible = false
+            drawings.SkeletonOutline[i].Visible = false
+        end
+    end
+end
+
+local function UpdateESP()
+    local settings = _G.Settings.ESP
+    if not settings then return end
+    for _, p in pairs(Players:GetPlayers()) do
+        if p == player then continue end
+        if not espObjects[p] then CreateESPDrawing(p) end
+        local drawings = espObjects[p]
+        local char = p.Character
+        local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+        local head = char and char:FindFirstChild("Head")
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not settings.Enabled or not char or not humanoid or humanoid.Health <= 0 or not head then
+            drawings.Box.Visible = false
+            drawings.BoxOutline.Visible = false
+            drawings.Name.Visible = false
+            drawings.HealthBg.Visible = false
+            drawings.Health.Visible = false
+            drawings.Distance.Visible = false
+            drawings.Tracer.Visible = false
+            for _, line in pairs(drawings.Skeleton) do line.Visible = false end
+            for _, line in pairs(drawings.SkeletonOutline) do line.Visible = false end
+            if char then
+                local hl = char:FindFirstChild("ESPHighlight")
+                if hl then hl.Visible = false end
+            end
+            continue
+        end
+        local distance = (camera.CFrame.Position - head.Position).Magnitude
+        local distMax = settings.DistMax or 1000
+        if distance > distMax then
+            drawings.Box.Visible = false
+            drawings.BoxOutline.Visible = false
+            drawings.Name.Visible = false
+            drawings.HealthBg.Visible = false
+            drawings.Health.Visible = false
+            drawings.Distance.Visible = false
+            drawings.Tracer.Visible = false
+            for _, line in pairs(drawings.Skeleton) do line.Visible = false end
+            for _, line in pairs(drawings.SkeletonOutline) do line.Visible = false end
+            if char then
+                local hl = char:FindFirstChild("ESPHighlight")
+                if hl then hl.Visible = false end
+            end
+            continue
+        end
+        if settings.TeamCheck and p.Team and player.Team and p.Team == player.Team then
+            drawings.Box.Visible = false
+            drawings.BoxOutline.Visible = false
+            drawings.Name.Visible = false
+            drawings.HealthBg.Visible = false
+            drawings.Health.Visible = false
+            drawings.Distance.Visible = false
+            drawings.Tracer.Visible = false
+            for _, line in pairs(drawings.Skeleton) do line.Visible = false end
+            for _, line in pairs(drawings.SkeletonOutline) do line.Visible = false end
+            if char then
+                local hl = char:FindFirstChild("ESPHighlight")
+                if hl then hl.Visible = false end
+            end
+            continue
+        end
+        local headPos, headOnScreen = camera:WorldToViewportPoint(head.Position)
+        if not headOnScreen then
+            drawings.Box.Visible = false
+            drawings.BoxOutline.Visible = false
+            drawings.Name.Visible = false
+            drawings.HealthBg.Visible = false
+            drawings.Health.Visible = false
+            drawings.Distance.Visible = false
+            drawings.Tracer.Visible = false
+            for _, line in pairs(drawings.Skeleton) do line.Visible = false end
+            for _, line in pairs(drawings.SkeletonOutline) do line.Visible = false end
+            continue
+        end
+        local boxHeight
+        if distance < 30 then
+            boxHeight = 180
+        elseif distance > 300 then
+            boxHeight = 45
+        else
+            boxHeight = 180 - ((distance - 30) / (300 - 30)) * (180 - 45)
+        end
+        boxHeight = math.clamp(boxHeight, 35, 200)
+        local boxWidth = boxHeight * 0.6
+        local boxPos = Vector2.new(headPos.X - boxWidth / 2, headPos.Y - boxHeight / 2)
+        local boxSize = Vector2.new(boxWidth, boxHeight)
+        local healthPct = humanoid.Health / humanoid.MaxHealth
+        local boxColor = Color3.fromRGB(math.floor(255 * (1 - healthPct)), math.floor(255 * healthPct), 0)
+        if settings.Boxes then
+            drawings.BoxOutline.Visible = true
+            drawings.BoxOutline.Position = boxPos
+            drawings.BoxOutline.Size = boxSize
+            drawings.Box.Visible = true
+            drawings.Box.Position = boxPos
+            drawings.Box.Size = boxSize
+            drawings.Box.Color = boxColor
+        else
+            drawings.BoxOutline.Visible = false
+            drawings.Box.Visible = false
+        end
+        if settings.Names then
+            drawings.Name.Visible = true
+            drawings.Name.Position = Vector2.new(headPos.X, boxPos.Y - 16)
+            drawings.Name.Text = p.Name
+            drawings.Name.Color = Color3.fromRGB(255, 255, 255)
+        else
+            drawings.Name.Visible = false
+        end
+        if settings.Health then
+            local barX = boxPos.X - 6
+            local barTop = boxPos.Y
+            local barBottom = boxPos.Y + boxHeight
+            local barHeight = boxHeight * healthPct
+            drawings.HealthBg.Visible = true
+            drawings.HealthBg.From = Vector2.new(barX, barBottom)
+            drawings.HealthBg.To = Vector2.new(barX, barTop)
+            drawings.Health.Visible = true
+            drawings.Health.From = Vector2.new(barX, barBottom)
+            drawings.Health.To = Vector2.new(barX, barBottom - barHeight)
+            drawings.Health.Color = Color3.fromRGB(math.floor(255 * (1 - healthPct)), math.floor(255 * healthPct), 0)
+        else
+            drawings.HealthBg.Visible = false
+            drawings.Health.Visible = false
+        end
+        if settings.Distance then
+            drawings.Distance.Visible = true
+            drawings.Distance.Position = Vector2.new(headPos.X, boxPos.Y + boxHeight + 4)
+            drawings.Distance.Text = tostring(math.floor(distance)) .. "m"
+        else
+            drawings.Distance.Visible = false
+        end
+        if settings.Tracers then
+            drawings.Tracer.Visible = true
+            drawings.Tracer.From = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y)
+            drawings.Tracer.To = Vector2.new(headPos.X, headPos.Y)
+            drawings.Tracer.Color = boxColor
+        else
+            drawings.Tracer.Visible = false
+        end
+        if settings.Skeleton then
+            local bones = GetBonePositions(char)
+            UpdateSkeleton(drawings, bones)
+        else
+            for _, line in pairs(drawings.Skeleton) do line.Visible = false end
+            for _, line in pairs(drawings.SkeletonOutline) do line.Visible = false end
+        end
+        if settings.Outline then
+            local highlight = char:FindFirstChild("ESPHighlight")
+            if not highlight then
+                highlight = Instance.new("Highlight")
+                highlight.Name = "ESPHighlight"
+                highlight.FillColor = Color3.fromRGB(255, 0, 0)
+                highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+                highlight.FillTransparency = 0.5
+                highlight.OutlineTransparency = 0
+                highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                highlight.Parent = char
+            else
+                highlight.Visible = true
+            end
+        else
+            local highlight = char:FindFirstChild("ESPHighlight")
+            if highlight then
+                highlight:Destroy()
+            end
+        end
+    end
+end
+
+RunService.RenderStepped:Connect(function() UpdateESP() end)
+
+local bigHeadOriginalProperties = {}
+local bigHeadBodyParts = {"Head"}
+
+local function BigHeadResize(targetPlayer, partName, size)
+    if targetPlayer == player then return end
+    local character = targetPlayer.Character
+    if not character then return end
+    local part = character:FindFirstChild(partName)
+    if not part then return end
+    if not bigHeadOriginalProperties[part] then
+        bigHeadOriginalProperties[part] = {
+            Size = part.Size,
+            Transparency = part.Transparency,
+            CanCollide = part.CanCollide,
+            Massless = part.Massless,
+            Anchored = part.Anchored
+        }
+    end
+    local minSize = 0.1
+    local newSize = math.max(size, minSize)
+    if size > 0 and _G.Settings.BigHead.Enabled then
+        part.Size = Vector3.new(newSize, newSize, newSize)
+        part.Transparency = math.clamp(_G.Settings.BigHead.Transparency, 0, 1)
+        part.CanCollide = false
+        part.Massless = true
+        part.Anchored = false
+    else
+        local original = bigHeadOriginalProperties[part]
+        if original then
+            part.Size = original.Size
+            part.Transparency = original.Transparency
+            part.CanCollide = original.CanCollide
+            part.Massless = original.Massless
+            part.Anchored = original.Anchored
+            bigHeadOriginalProperties[part] = nil
+        end
+    end
+end
+
+local function UpdateBigHead()
+    for _, otherPlayer in ipairs(Players:GetPlayers()) do
+        if otherPlayer ~= player and otherPlayer.Character then
+            for _, partName in ipairs(bigHeadBodyParts) do
+                BigHeadResize(otherPlayer, partName, _G.Settings.BigHead.Size)
+            end
+        end
+    end
+end
+
+task.spawn(function()
+    while task.wait(0.1) do
+        if _G.Settings.BigHead.Enabled then
+            UpdateBigHead()
+        end
+    end
+end)
+
+Players.PlayerAdded:Connect(function(newPlayer)
+    if newPlayer ~= player then
+        newPlayer.CharacterAdded:Connect(function()
+            task.wait(0.5)
+            if _G.Settings.BigHead.Enabled then
+                for _, partName in ipairs(bigHeadBodyParts) do
+                    BigHeadResize(newPlayer, partName, _G.Settings.BigHead.Size)
+                end
+            end
+        end)
+    end
+end)
+
+local function ApplyGunMods()
+    local rapidSuccess = false
+    local ammoSuccess = false
+    local fireDelay = _G.Settings.FireDelay or 0.08
+    for _, v in pairs(getgc(true)) do
+        if typeof(v) == "table" then
+            if _G.Settings.RapidFireEnabled then
+                if rawget(v, "CombatType") == "Gun" or rawget(v, "FireDelay") then
+                    rawset(v, "FireMode", "Auto")
+                    rawset(v, "FireDelay", fireDelay)
+                    rawset(v, "Rate", 0.01)
+                    rapidSuccess = true
+                end
+                if rawget(v, "FireRate") then rawset(v, "FireRate", 0.01) end
+                if rawget(v, "Cooldown") then rawset(v, "Cooldown", 0.01) end
+            end
+            if _G.Settings.InfAmmoEnabled then
+                local amount = _G.Settings.CustomAmmoAmount or 999999
+                if rawget(v, "Ammo") then
+                    rawset(v, "Ammo", amount)
+                    ammoSuccess = true
+                end
+                if rawget(v, "CurrentAmmo") then
+                    rawset(v, "CurrentAmmo", amount)
+                    ammoSuccess = true
+                end
+                if rawget(v, "ClipSize") or rawget(v, "Mag") or rawget(v, "Magazine") then
+                    rawset(v, "ClipSize", amount)
+                    rawset(v, "Mag", amount)
+                    rawset(v, "Magazine", amount)
+                    ammoSuccess = true
+                end
+                if rawget(v, "StoredMags") then rawset(v, "StoredMags", amount) end
+            end
+        end
+    end
+    local success, weaponModules = pcall(function()
+        return ReplicatedStorage:WaitForChild("Assets", 2):WaitForChild("WeaponModules", 2)
+    end)
+    if success and weaponModules then
+        for _, module in ipairs(weaponModules:GetDescendants()) do
+            if module:IsA("ModuleScript") then
+                local config = require(module)
+                if typeof(config) == "table" then
+                    if _G.Settings.RapidFireEnabled then
+                        config.FireMode = "Auto"
+                        config.FireDelay = fireDelay
+                        config.Rate = 0.01
+                        rapidSuccess = true
+                    end
+                    if _G.Settings.InfAmmoEnabled then
+                        local amount = _G.Settings.CustomAmmoAmount or 999999
+                        config.Ammo = amount
+                        config.ClipSize = amount
+                        config.CurrentAmmo = amount
+                        config.Mag = amount
+                        config.Magazine = amount
+                        ammoSuccess = true
+                    end
+                end
+            end
+        end
+    end
+    for _, tool in ipairs(player.Backpack:GetChildren()) do
+        if tool:IsA("Tool") then
+            for _, v in pairs(getgc(true)) do
+                if typeof(v) == "table" and rawget(v, "Tool") == tool then
+                    if _G.Settings.RapidFireEnabled then
+                        rawset(v, "FireDelay", fireDelay)
+                        rawset(v, "FireMode", "Auto")
+                        rapidSuccess = true
+                    end
+                    if _G.Settings.InfAmmoEnabled then
+                        local amount = _G.Settings.CustomAmmoAmount or 999999
+                        rawset(v, "Ammo", amount)
+                        rawset(v, "CurrentAmmo", amount)
+                        rawset(v, "ClipSize", amount)
+                        ammoSuccess = true
+                    end
+                end
+            end
+        end
+    end
+    if _G.Settings.NoRecoilEnabled then
+        for _, v in pairs(getgc(true)) do
+            if typeof(v) == "table" then
+                if rawget(v, "Recoil") then rawset(v, "Recoil", 0) end
+                if rawget(v, "CameraRecoil") then rawset(v, "CameraRecoil", 0) end
+                if rawget(v, "RecoilMultiplier") then rawset(v, "RecoilMultiplier", 0) end
+                if rawget(v, "Spread") then rawset(v, "Spread", 0) end
+            end
+        end
+    end
+end
+
+local function CreateMenu()
+    local function CreateFrame(parent, size, position, color, transparency)
+        local frame = Instance.new("Frame", parent)
+        frame.Size = size
+        frame.Position = position or UDim2.new(0, 0, 0, 0)
+        frame.BackgroundColor3 = color or Color3.fromRGB(255, 255, 255)
+        frame.BorderSizePixel = 0
+        if transparency then frame.BackgroundTransparency = transparency end
+        return frame
+    end
+
+    local function ApplyCorner(frame, radius)
+        local corner = Instance.new("UICorner", frame)
+        corner.CornerRadius = UDim.new(0, radius or 6)
+        return corner
+    end
+
+    local function CreateTextLabel(parent, text, size, color, bold, alignment)
+        local label = Instance.new("TextLabel", parent)
+        label.BackgroundTransparency = 1
+        label.Text = text
+        label.TextSize = size or 12
+        label.TextColor3 = color or Color3.fromRGB(255, 255, 255)
+        label.Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham
+        label.TextXAlignment = alignment or Enum.TextXAlignment.Left
+        label.TextYAlignment = Enum.TextYAlignment.Center
+        return label
+    end
+
+    local function CreateToggle(parent, x, y, initial, callback)
+        local frame = Instance.new("Frame", parent)
+        frame.Size = UDim2.fromOffset(18, 18)
+        frame.Position = UDim2.fromOffset(x - 18 - 6, y - 9)
+        frame.BackgroundColor3 = Color3.fromRGB(16, 16, 16)
+        frame.BorderSizePixel = 0
+        ApplyCorner(frame, 4)
+        local stroke = Instance.new("UIStroke", frame)
+        stroke.Color = initial and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(40, 40, 40)
+        stroke.Thickness = 1.5
+        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        local fill = Instance.new("Frame", frame)
+        fill.Size = UDim2.new(1, -4, 1, -4)
+        fill.Position = UDim2.fromOffset(2, 2)
+        fill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        fill.BorderSizePixel = 0
+        fill.BackgroundTransparency = initial and 0 or 1
+        ApplyCorner(fill, 2)
+        local button = Instance.new("TextButton", frame)
+        button.Size = UDim2.new(1, 0, 1, 0)
+        button.BackgroundTransparency = 1
+        button.Text = ""
+        button.ZIndex = frame.ZIndex + 3
+        local state = initial
+        button.MouseButton1Click:Connect(function()
+            state = not state
+            stroke.Color = state and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(40, 40, 40)
+            TweenService:Create(fill, TweenInfo.new(.12), {BackgroundTransparency = state and 0 or 1}):Play()
+            if callback then callback(state) end
+        end)
+        return frame, function() return state end, function(newState)
+            state = newState
+            stroke.Color = state and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(40, 40, 40)
+            fill.BackgroundTransparency = state and 0 or 1
+        end
+    end
+
+    local function CreateToggleRow(parent, y, width, label, initial, callback)
+        local frame = CreateFrame(parent, UDim2.fromOffset(width, 30), UDim2.fromOffset(0, y), Color3.fromRGB(10, 10, 10), 1)
+        local text = CreateTextLabel(frame, label, 12, Color3.fromRGB(255, 255, 255))
+        text.Size = UDim2.new(1, -36, 1, 0)
+        text.Position = UDim2.fromOffset(2, 0)
+        CreateToggle(frame, width, 15, initial, callback)
+        CreateFrame(parent, UDim2.new(0, width, 0, 1), UDim2.fromOffset(0, y + 30), Color3.fromRGB(40, 40, 40))
+        return frame
+    end
+
+    local function CreateSlider(parent, y, width, label, min, max, value, callback)
+        local frame = CreateFrame(parent, UDim2.fromOffset(width, 50), UDim2.fromOffset(0, y), Color3.fromRGB(10, 10, 10), 1)
+        local header = CreateFrame(frame, UDim2.new(1, 0, 0, 22), UDim2.new(0, 0, 0, 0), Color3.fromRGB(10, 10, 10), 1)
+        local labelText = CreateTextLabel(header, label, 11, Color3.fromRGB(255, 255, 255))
+        labelText.Size = UDim2.new(.65, 0, 1, 0)
+        labelText.Position = UDim2.fromOffset(2, 0)
+        local valueText = CreateTextLabel(header, tostring(value), 11, Color3.fromRGB(255, 255, 255), true, Enum.TextXAlignment.Right)
+        valueText.Size = UDim2.new(.35, 0, 1, 0)
+        valueText.Position = UDim2.new(.65, 0, 0, 0)
+        local track = CreateFrame(frame, UDim2.new(1, 0, 0, 4), UDim2.new(0, 0, 0, 32), Color3.fromRGB(30, 30, 30))
+        ApplyCorner(track, 2)
+        local progress = math.clamp((value - min) / (max - min), 0, 1)
+        local fill = CreateFrame(track, UDim2.new(progress, 0, 1, 0), UDim2.new(0, 0, 0, 0), Color3.fromRGB(255, 255, 255))
+        ApplyCorner(fill, 2)
+        local knob = Instance.new("Frame", track)
+        knob.Size = UDim2.fromOffset(12, 12)
+        knob.AnchorPoint = Vector2.new(0.5, 0.5)
+        knob.Position = UDim2.new(progress, 0, 0.5, 0)
+        knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        knob.BorderSizePixel = 0
+        ApplyCorner(knob, 6)
+        local dragging = false
+        local function UpdateSlider(mouseX)
+            local percent = math.clamp((mouseX - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+            local newValue = math.floor(min + (max - min) * percent)
+            fill.Size = UDim2.new(percent, 0, 1, 0)
+            knob.Position = UDim2.new(percent, 0, 0.5, 0)
+            valueText.Text = tostring(newValue)
+            if callback then callback(newValue) end
+        end
+        local btn = Instance.new("TextButton", track)
+        btn.Size = UDim2.new(1, 0, 0, 30)
+        btn.Position = UDim2.new(0, 0, 0.5, -15)
+        btn.BackgroundTransparency = 1
+        btn.Text = ""
+        btn.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true UpdateSlider(UserInputService:GetMouseLocation().X) end
+        end)
+        UserInputService.InputChanged:Connect(function(input) if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then UpdateSlider(UserInputService:GetMouseLocation().X) end end)
+        UserInputService.InputEnded:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end end)
+        CreateFrame(parent, UDim2.new(0, width, 0, 1), UDim2.fromOffset(0, y + 50), Color3.fromRGB(40, 40, 40))
+        return frame, valueText
+    end
+
+    local function CreateButton(parent, y, width, label, text, callback)
+        local frame = CreateFrame(parent, UDim2.fromOffset(width, 30), UDim2.fromOffset(0, y), Color3.fromRGB(10, 10, 10), 1)
+        local labelText = CreateTextLabel(frame, label, 12, Color3.fromRGB(255, 255, 255))
+        labelText.Size = UDim2.new(1, -84, 1, 0)
+        labelText.Position = UDim2.fromOffset(2, 0)
+        local btn = Instance.new("TextButton", frame)
+        btn.Size = UDim2.fromOffset(70, 20)
+        btn.Position = UDim2.new(1, -72, 0.5, -10)
+        btn.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+        btn.Text = text
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.TextSize = 10
+        btn.Font = Enum.Font.Gotham
+        ApplyCorner(btn, 5)
+        local stroke = Instance.new("UIStroke", btn)
+        stroke.Color = Color3.fromRGB(40, 40, 40)
+        stroke.Thickness = 1
+        if callback then btn.MouseButton1Click:Connect(function() callback(btn) end) end
+        CreateFrame(parent, UDim2.new(0, width, 0, 1), UDim2.fromOffset(0, y + 30), Color3.fromRGB(40, 40, 40))
+        return frame, btn
+    end
+
+    local function CreateOptionSelector(parent, y, width, label, options, selected, callback)
+        local frame = CreateFrame(parent, UDim2.fromOffset(width, 30), UDim2.fromOffset(0, y), Color3.fromRGB(10, 10, 10), 1)
+        local labelText = CreateTextLabel(frame, label, 12, Color3.fromRGB(255, 255, 255))
+        labelText.Size = UDim2.new(.42, 0, 1, 0)
+        labelText.Position = UDim2.fromOffset(2, 0)
+        local buttons = {}
+        for i, opt in ipairs(options) do
+            local btn = Instance.new("TextButton", frame)
+            btn.Size = UDim2.fromOffset(48, 20)
+            btn.Position = UDim2.new(0, width - (#options * 48 + (#options - 1) * 4) - 4 + (i - 1) * (48 + 4), 0.5, -10)
+            btn.BackgroundColor3 = opt == selected and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(20, 20, 20)
+            btn.Text = opt
+            btn.TextColor3 = opt == selected and Color3.fromRGB(10, 10, 10) or Color3.fromRGB(255, 255, 255)
+            btn.TextSize = 10
+            btn.Font = Enum.Font.Gotham
+            ApplyCorner(btn, 5)
+            table.insert(buttons, { btn = btn, opt = opt })
+            btn.MouseButton1Click:Connect(function()
+                selected = opt
+                for _, b in pairs(buttons) do
+                    local isSel = b.opt == selected
+                    b.btn.BackgroundColor3 = isSel and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(20, 20, 20)
+                    b.btn.TextColor3 = isSel and Color3.fromRGB(10, 10, 10) or Color3.fromRGB(255, 255, 255)
+                end
+                if callback then callback(opt) end
+            end)
+        end
+        CreateFrame(parent, UDim2.new(0, width, 0, 1), UDim2.fromOffset(0, y + 30), Color3.fromRGB(40, 40, 40))
+        return frame
+    end
+
+    local function CreateKeybindRow(parent, y, width, label)
+        local frame = CreateFrame(parent, UDim2.fromOffset(width, 26), UDim2.fromOffset(0, y), Color3.fromRGB(10, 10, 10), 1)
+        local indicator = CreateFrame(frame, UDim2.fromOffset(2, 12), UDim2.fromOffset(0, 7), Color3.fromRGB(255, 255, 255))
+        local text = CreateTextLabel(frame, label, 10, Color3.fromRGB(255, 255, 255), true)
+        text.Size = UDim2.new(1, -12, 1, 0)
+        text.Position = UDim2.fromOffset(10, 0)
+        return frame
+    end
+
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = GetName()
+    screenGui.ResetOnSpawn = false
+    screenGui.DisplayOrder = 999999
+    screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    screenGui.IgnoreGuiInset = true
+    pcall(function() screenGui.Parent = game:GetService("CoreGui") end)
+    if not screenGui.Parent then screenGui.Parent = player:WaitForChild("PlayerGui") end
+
+    local menuWidth, menuHeight, sidebarWidth = 650, 510, 160
+    local mainFrame = CreateFrame(screenGui, UDim2.fromOffset(menuWidth, menuHeight), UDim2.new(0.5, -menuWidth/2, 0.5, -menuHeight/2), Color3.fromRGB(10, 10, 10))
+    ApplyCorner(mainFrame, 14)
+    local gradient = Instance.new("UIGradient", mainFrame)
+    gradient.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(20, 14, 32)), ColorSequenceKeypoint.new(.45, Color3.fromRGB(10, 8, 18)), ColorSequenceKeypoint.new(1, Color3.fromRGB(4, 4, 8))})
+    gradient.Rotation = 135
+
+    local sidebar = CreateFrame(mainFrame, UDim2.fromOffset(sidebarWidth, menuHeight), UDim2.new(0, 0, 0, 0), Color3.fromRGB(10, 10, 10))
+    ApplyCorner(sidebar, 14)
+    local sidebarGrad = Instance.new("UIGradient", sidebar)
+    sidebarGrad.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 12, 28)), ColorSequenceKeypoint.new(1, Color3.fromRGB(6, 5, 12))})
+    sidebarGrad.Rotation = 160
+
+    CreateFrame(mainFrame, UDim2.fromOffset(1, menuHeight), UDim2.fromOffset(sidebarWidth, 0), Color3.fromRGB(40, 40, 40))
+
+    local header = CreateFrame(sidebar, UDim2.new(1, 0, 0, 54), UDim2.new(0, 0, 0, 0), Color3.fromRGB(10, 10, 10))
+    ApplyCorner(header, 14)
+    local logoIcon = CreateFrame(header, UDim2.fromOffset(4, 20), UDim2.fromOffset(14, 12), Color3.fromRGB(255, 255, 255))
+    ApplyCorner(logoIcon, 2)
+    local logoText = CreateTextLabel(header, "PVP MENU", 16, Color3.fromRGB(255, 255, 255), true, Enum.TextXAlignment.Left)
+    logoText.Size = UDim2.new(1, -28, 0, 20)
+    logoText.Position = UDim2.fromOffset(26, 10)
+    local codedByLabel = CreateTextLabel(header, "coded by renz", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+    codedByLabel.Size = UDim2.new(1, -28, 0, 12)
+    codedByLabel.Position = UDim2.fromOffset(26, 30)
+
+    local isDragging = false
+    local dragStart, dragOffset
+    local dragButton = Instance.new("TextButton", header)
+    dragButton.Size = UDim2.new(1, 0, 1, 0)
+    dragButton.BackgroundTransparency = 1
+    dragButton.Text = ""
+    dragButton.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then isDragging = true dragStart = input.Position dragOffset = mainFrame.Position end
+    end)
+    dragButton.InputEnded:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 then isDragging = false end end)
+    UserInputService.InputChanged:Connect(function(input)
+        if isDragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = input.Position - dragStart
+            mainFrame.Position = UDim2.new(dragOffset.X.Scale, dragOffset.X.Offset + delta.X, dragOffset.Y.Scale, dragOffset.Y.Offset + delta.Y)
+        end
+    end)
+
+    local navTabs = {
+        { label = "Combat", key = "Combat" }, { label = "Visuals", key = "Visuals" },
+        { label = "Local", key = "Local" }, { label = "World", key = "World" },
+        { label = "Exploits", key = "Exploits" }, { label = "Customization", key = "Customization" },
+        { label = "Settings", key = "Settings" }
+    }
+
+    local navGroups = {
+        { label = "AIM ASSIST", tabs = { "Combat" } },
+        { label = "GAME", tabs = { "Visuals", "Local", "World", "Exploits", "Customization" } },
+        { label = "SYSTEM", tabs = { "Settings" } }
+    }
+
+    local navButtons = {}
+    local currentNav = "Combat"
+    local subNavHeight = 36
+
+    local subNav = CreateFrame(mainFrame, UDim2.fromOffset(menuWidth - sidebarWidth - 1, subNavHeight), UDim2.fromOffset(sidebarWidth + 1, 0), Color3.fromRGB(8, 8, 8))
+    ApplyCorner(subNav, 14)
+    CreateFrame(subNav, UDim2.new(1, 0, 0, 1), UDim2.new(0, 0, 1, -1), Color3.fromRGB(40, 40, 40))
+
+    local subTabs = {
+        ["Combat"] = {{ name = "Aimbot", key = "Aimbot" }, { name = "Silent Aim", key = "SilentAim" }, { name = "TriggerBot", key = "Trigger" }, { name = "Big Head", key = "BigHead" }},
+        ["Visuals"] = {{ name = "ESP", key = "ESP" }, { name = "Players", key = "PlayerList" }},
+        ["Local"] = {{ name = "Main", key = "Main" }, { name = "Movement", key = "Movement" }},
+        ["World"] = {{ name = "Teleport", key = "Teleport" }},
+        ["Exploits"] = {{ name = "Gun Mode", key = "GunMode" }, { name = "Troll", key = "Shop" }},
+        ["Customization"] = {{ name = "Shirts", key = "Shirts" }, { name = "Hairs", key = "Hairs" }, { name = "Ex. Shirts", key = "ExShirts" }, { name = "Ex. Hairs", key = "ExHairs" }, { name = "Ex. Faces", key = "ExFaces" }},
+        ["Settings"] = {{ name = "Settings", key = "Settings" }}
+    }
+
+    local subButtons = {}
+    local currentSub = ""
+
+    local function SwitchSubTab(tabKey)
+        currentSub = tabKey
+        for _, btn in pairs(subButtons) do
+            local isActive = btn.key == tabKey
+            btn.label.TextColor3 = isActive and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(130, 130, 130)
+            btn.label.Font = isActive and Enum.Font.GothamBold or Enum.Font.Gotham
+            btn.underline.Visible = isActive
+        end
+        for _, child in pairs(mainFrame:GetChildren()) do
+            if child:IsA("Frame") and string.sub(child.Name, 1, 4) == "TAB_" then
+                child.Visible = child.Name == "TAB_" .. tabKey
+            end
+        end
+        if currentNav == "Customization" then PopulateCustomizationTab(tabKey) end
+    end
+
+    local function PopulateSubTabs(navKey)
+        for _, btn in pairs(subButtons) do pcall(function() btn.label:Destroy() btn.underline:Destroy() end) end
+        subButtons = {}
+        local tabs = subTabs[navKey] if not tabs then return end
+        local startX = math.floor((menuWidth - sidebarWidth - 1 - (#tabs * 72 + (#tabs - 1) * 8)) / 2)
+        local x = startX
+        for _, tab in ipairs(tabs) do
+            local btn = Instance.new("TextButton", subNav)
+            btn.BackgroundTransparency = 1 btn.Text = tab.name btn.TextColor3 = Color3.fromRGB(130, 130, 130) btn.TextSize = 12
+            btn.Size = UDim2.new(0, 72, 1, -4) btn.Position = UDim2.fromOffset(x, 2)
+            local underline = CreateFrame(btn, UDim2.new(1, 0, 0, 2), UDim2.new(0, 0, 1, -2), Color3.fromRGB(255, 255, 255))
+            underline.Visible = false
+            local key = tab.key
+            btn.MouseButton1Click:Connect(function() SwitchSubTab(key) end)
+            table.insert(subButtons, { label = btn, underline = underline, key = key })
+            x = x + 72 + 8
+        end
+        if tabs[1] then SwitchSubTab(tabs[1].key) end
+    end
+
+    local function SwitchNav(tabKey)
+        currentNav = tabKey
+        for _, btn in pairs(navButtons) do
+            local isActive = btn.key == tabKey
+            btn.label.TextColor3 = isActive and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(130, 130, 130)
+            btn.bar.Visible = isActive
+            btn.bg.BackgroundColor3 = isActive and Color3.fromRGB(22, 22, 22) or Color3.fromRGB(10, 10, 10)
+        end
+        PopulateSubTabs(tabKey)
+    end
+
+    local function PopulateNav()
+        local scrollFrame = Instance.new("ScrollingFrame", sidebar)
+        scrollFrame.Size = UDim2.new(1, 0, 1, -56) scrollFrame.Position = UDim2.fromOffset(0, 56)
+        scrollFrame.BackgroundTransparency = 1 scrollFrame.ScrollBarThickness = 2
+        local y = 10
+        for _, group in ipairs(navGroups) do
+            local label = CreateTextLabel(scrollFrame, group.label, 8, Color3.fromRGB(55, 55, 55), true)
+            label.Position = UDim2.fromOffset(10, y) y = y + 18
+            for _, tabKey in ipairs(group.tabs) do
+                local foundTab
+                for _, t in ipairs(navTabs) do if t.key == tabKey then foundTab = t break end end
+                if foundTab then
+                    local bg = CreateFrame(scrollFrame, UDim2.new(1, -8, 0, 34), UDim2.fromOffset(4, y), Color3.fromRGB(10, 10, 10), 1)
+                    ApplyCorner(bg, 7)
+                    local bar = CreateFrame(bg, UDim2.fromOffset(2, 16), UDim2.fromOffset(10, 9), Color3.fromRGB(255, 255, 255))
+                    bar.Visible = false
+                    local text = CreateTextLabel(bg, foundTab.label, 12, Color3.fromRGB(130, 130, 130), false)
+                    text.Size = UDim2.new(1, -24, 1, 0)
+                    text.Position = UDim2.fromOffset(20, 0)
+                    local btn = Instance.new("TextButton", bg)
+                    btn.Size = UDim2.new(1, 0, 1, 0) btn.BackgroundTransparency = 1 btn.Text = ""
+                    local key = foundTab.key
+                    btn.MouseButton1Click:Connect(function() SwitchNav(key) end)
+                    table.insert(navButtons, { key = key, bg = bg, label = text, bar = bar })
+                    y = y + 37
+                end
+            end
+            y = y + 10
+        end
+    end
+
+    local function CreateTab(name)
+        local tab = CreateFrame(mainFrame, UDim2.fromOffset(menuWidth - sidebarWidth - 1, menuHeight - subNavHeight), UDim2.fromOffset(sidebarWidth + 1, subNavHeight), Color3.fromRGB(10, 10, 10))
+        tab.Name = "TAB_" .. name tab.Visible = false ApplyCorner(tab, 14)
+        return tab
+    end
+
+    local function CreateScrollFrame(parent, height)
+        local frame = Instance.new("ScrollingFrame", parent)
+        frame.Size = UDim2.new(1, 0, 1, 0) frame.BackgroundTransparency = 1 frame.ScrollBarThickness = 3
+        frame.CanvasSize = UDim2.fromOffset(0, height)
+        return frame
+    end
+
+    local function GetTwoColumnLayout(parent)
+        local width = math.floor((menuWidth - sidebarWidth - 1 - 14 * 3) / 2)
+        local col1 = CreateFrame(parent, UDim2.fromOffset(width, 0), UDim2.fromOffset(14, 14), Color3.fromRGB(10, 10, 10), 1)
+        local col2 = CreateFrame(parent, UDim2.fromOffset(width, 0), UDim2.fromOffset(14 * 2 + width, 14), Color3.fromRGB(10, 10, 10), 1)
+        col1.AutomaticSize = Enum.AutomaticSize.Y
+        col2.AutomaticSize = Enum.AutomaticSize.Y
+        return col1, col2, width
+    end
+
+    local function CreateKeybindRow(parent, y, width, label)
+        local frame = CreateFrame(parent, UDim2.fromOffset(width, 26), UDim2.fromOffset(0, y), Color3.fromRGB(10, 10, 10), 1)
+        local indicator = CreateFrame(frame, UDim2.fromOffset(2, 12), UDim2.fromOffset(0, 7), Color3.fromRGB(255, 255, 255))
+        local text = CreateTextLabel(frame, label, 10, Color3.fromRGB(255, 255, 255), true)
+        text.Size = UDim2.new(1, -12, 1, 0)
+        text.Position = UDim2.fromOffset(10, 0)
+        return frame
+    end
+
+    do
+        local aimbotTab = CreateTab("Aimbot")
+        local aimbotScroll = CreateScrollFrame(aimbotTab, 600)
+        local aimbotCol1, aimbotCol2, aimbotWidth = GetTwoColumnLayout(aimbotScroll)
+        local howItWorks = CreateTextLabel(aimbotScroll, "HOW IT WORKS  >  Toggle aimbot, set keybind, adjust smoothing and FOV radius.", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+        howItWorks.Size = UDim2.new(1, -28, 0, 20)
+        howItWorks.Position = UDim2.fromOffset(14, 4)
+        local ay = 0
+        CreateKeybindRow(aimbotCol1, ay, aimbotWidth, "AIMBOT") ay = ay + 26
+        CreateToggleRow(aimbotCol1, ay, aimbotWidth, "Enable Aimbot", _G.Settings.AimbotEnabled, function(val) _G.Settings.AimbotEnabled = val end) ay = ay + 31
+        CreateButton(aimbotCol1, ay, aimbotWidth, "Aimbot Key", _G.Settings.AimbotKeyName, function(btn)
+            CancelKeybindListeners()
+            btn:SetAttribute("isKeybindBtn", true)
+            btn:SetAttribute("originalText", _G.Settings.AimbotKeyName)
+            btn.Text = "..."
+            btn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+            keybindListening = true
+            if keybindConnection then keybindConnection:Disconnect() end
+            keybindConnection = UserInputService.InputBegan:Connect(function(input, gpe)
+                if gpe or not keybindListening then return end
+                keybindListening = false
+                if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                    _G.Settings.AimbotKey = nil; _G.Settings.AimbotKeyName = "MB1"; btn.Text = "MB1"
+                elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+                    _G.Settings.AimbotKey = nil; _G.Settings.AimbotKeyName = "MB2"; btn.Text = "MB2"
+                elseif input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
+                    _G.Settings.AimbotKey = input.KeyCode; _G.Settings.AimbotKeyName = input.KeyCode.Name; btn.Text = input.KeyCode.Name
+                else
+                    keybindListening = true; return
+                end
+                btn.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+                btn:SetAttribute("originalText", btn.Text)
+                if keybindConnection then keybindConnection:Disconnect() keybindConnection = nil end
+            end)
+            task.delay(5, function() if keybindListening then CancelKeybindListeners() end end)
+        end) ay = ay + 31
+        CreateOptionSelector(aimbotCol1, ay, aimbotWidth, "Mode", {"Smooth", "Instant"}, _G.Settings.AimbotMode, function(val) _G.Settings.AimbotMode = val end) ay = ay + 31
+        CreateSlider(aimbotCol1, ay, aimbotWidth, "Smoothing", 1, 10, _G.Settings.AimbotSpeed, function(val) _G.Settings.AimbotSpeed = val end)
+        local ry = 0
+        CreateKeybindRow(aimbotCol2, ry, aimbotWidth, "FOV SETTINGS") ry = ry + 26
+        CreateToggleRow(aimbotCol2, ry, aimbotWidth, "Show FOV", _G.Settings.ShowFOV, function(val) _G.Settings.ShowFOV = val end) ry = ry + 31
+        CreateSlider(aimbotCol2, ry, aimbotWidth, "FOV Radius", 10, 500, _G.Settings.FOVRadius, function(val) _G.Settings.FOVRadius = val end) ry = ry + 52
+        CreateToggleRow(aimbotCol2, ry, aimbotWidth, "Team Check", _G.Settings.TeamCheck, function(val) _G.Settings.TeamCheck = val end) ry = ry + 31
+        CreateToggleRow(aimbotCol2, ry, aimbotWidth, "Wall Check", _G.Settings.WallCheck, function(val) _G.Settings.WallCheck = val end)
+    end
+
+    do
+        local silentTab = CreateTab("SilentAim")
+        local silentScroll = CreateScrollFrame(silentTab, 600)
+        local silentCol1, silentCol2, silentWidth = GetTwoColumnLayout(silentScroll)
+        local howItWorks = CreateTextLabel(silentScroll, "HOW IT WORKS  >  Silent aim redirects bullets without moving your camera. Configure FOV and smoothing.", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+        howItWorks.Size = UDim2.new(1, -28, 0, 20)
+        howItWorks.Position = UDim2.fromOffset(14, 4)
+        local sy = 0
+        CreateToggleRow(silentCol1, sy, silentWidth, "Enable Silent Aim", _G.Settings.SilentAim.Enabled, function(val) _G.Settings.SilentAim.Enabled = val end) sy = sy + 31
+        CreateToggleRow(silentCol1, sy, silentWidth, "Visible Only", _G.Settings.SilentAim.VisibleOnly, function(val) _G.Settings.SilentAim.VisibleOnly = val end) sy = sy + 31
+        CreateToggleRow(silentCol1, sy, silentWidth, "Show FOV", _G.Settings.SilentAim.ShowFOV, function(val) _G.Settings.SilentAim.ShowFOV = val end) sy = sy + 31
+        CreateSlider(silentCol1, sy, silentWidth, "Smoothing", 1, 10, _G.Settings.SilentAim.Smoothing, function(val) _G.Settings.SilentAim.Smoothing = val end) sy = sy + 52
+        CreateSlider(silentCol1, sy, silentWidth, "Max Distance", 50, 1000, _G.Settings.SilentAim.MaxDist, function(val) _G.Settings.SilentAim.MaxDist = val end)
+        local sry = 0
+        CreateKeybindRow(silentCol2, sry, silentWidth, "FOV SETTINGS") sry = sry + 26
+        CreateSlider(silentCol2, sry, silentWidth, "FOV Radius", 10, 500, _G.Settings.SilentAim.FOVRadius, function(val) _G.Settings.SilentAim.FOVRadius = val end) sry = sry + 52
+        CreateKeybindRow(silentCol2, sry, silentWidth, "AIM PART") sry = sry + 26
+        local silentParts = {"Head", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg"}
+        for i, part in ipairs(silentParts) do
+            local btn = Instance.new("TextButton", silentCol2)
+            btn.Size = UDim2.fromOffset(silentWidth / 3 - 4, 22)
+            btn.Position = UDim2.fromOffset((i - 1) % 3 * (silentWidth / 3), sry + (math.floor((i - 1) / 3) * 26))
+            btn.BackgroundColor3 = part == _G.Settings.SilentAim.AimPart and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(20, 20, 20)
+            btn.Text = part btn.TextColor3 = part == _G.Settings.SilentAim.AimPart and Color3.fromRGB(10, 10, 10) or Color3.fromRGB(255, 255, 255) btn.TextSize = 9
+            ApplyCorner(btn, 5)
+            btn.MouseButton1Click:Connect(function()
+                _G.Settings.SilentAim.AimPart = part
+                for _, child in pairs(silentCol2:GetChildren()) do
+                    if child:IsA("TextButton") and table.find(silentParts, child.Text) then
+                        local isSel = child.Text == part
+                        child.BackgroundColor3 = isSel and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(20, 20, 20)
+                        child.TextColor3 = isSel and Color3.fromRGB(10, 10, 10) or Color3.fromRGB(255, 255, 255)
+                    end
+                end
+            end)
+        end
+    end
+
+    do
+        local triggerTab = CreateTab("Trigger")
+        local triggerScroll = CreateScrollFrame(triggerTab, 500)
+        local tCol1, tCol2, tWidth = GetTwoColumnLayout(triggerScroll)
+        local howItWorks = CreateTextLabel(triggerScroll, "HOW IT WORKS  >  Auto-shoot when crosshair is on an enemy. Configure key, delay, and hit part.", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+        howItWorks.Size = UDim2.new(1, -28, 0, 20)
+        howItWorks.Position = UDim2.fromOffset(14, 4)
+        local ty = 0
+        CreateKeybindRow(tCol1, ty, tWidth, "TRIGGERBOT") ty = ty + 26
+        CreateToggleRow(tCol1, ty, tWidth, "Enable Triggerbot", _G.Settings.TriggerBot.Enabled, function(v) _G.Settings.TriggerBot.Enabled = v end) ty = ty + 31
+        CreateButton(tCol1, ty, tWidth, "Trigger Key", _G.Settings.TriggerBot.Keybind == Enum.KeyCode.X and "X" or _G.Settings.TriggerBot.Keybind.Name, function(btn)
+            CancelKeybindListeners()
+            btn:SetAttribute("isKeybindBtn", true)
+            btn:SetAttribute("originalText", _G.Settings.TriggerBot.Keybind == Enum.KeyCode.X and "X" or _G.Settings.TriggerBot.Keybind.Name)
+            btn.Text = "..."
+            btn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+            keybindListening = true
+            if keybindConnection then keybindConnection:Disconnect() end
+            keybindConnection = UserInputService.InputBegan:Connect(function(input, gpe)
+                if gpe or not keybindListening then return end
+                if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
+                    keybindListening = false
+                    _G.Settings.TriggerBot.Keybind = input.KeyCode
+                    btn.Text = input.KeyCode.Name
+                    btn.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+                    btn:SetAttribute("originalText", btn.Text)
+                    if keybindConnection then keybindConnection:Disconnect() keybindConnection = nil end
+                end
+            end)
+            task.delay(5, function() if keybindListening then CancelKeybindListeners() end end)
+        end) ty = ty + 31
+        CreateOptionSelector(tCol1, ty, tWidth, "Mode", {"Hold", "Toggle"}, _G.Settings.TriggerBot.Mode, function(v) _G.Settings.TriggerBot.Mode = v end) ty = ty + 31
+        CreateSlider(tCol1, ty, tWidth, "Delay (ms)", 0, 500, _G.Settings.TriggerBot.Delay, function(v) _G.Settings.TriggerBot.Delay = v end)
+        local try = 0
+        CreateKeybindRow(tCol2, try, tWidth, "TARGET SETTINGS") try = try + 26
+        CreateToggleRow(tCol2, try, tWidth, "Team Check", _G.Settings.TriggerBot.CheckTeam, function(v) _G.Settings.TriggerBot.CheckTeam = v end) try = try + 31
+        CreateToggleRow(tCol2, try, tWidth, "Visibility Check", _G.Settings.TriggerBot.CheckVisible, function(v) _G.Settings.TriggerBot.CheckVisible = v end) try = try + 31
+        CreateKeybindRow(tCol2, try, tWidth, "HIT PART") try = try + 26
+        local hitParts = {"Head", "Torso", "Any"}
+        for i, part in ipairs(hitParts) do
+            local btn = Instance.new("TextButton", tCol2)
+            btn.Size = UDim2.fromOffset(tWidth / 3 - 4, 22)
+            btn.Position = UDim2.fromOffset((i - 1) % 3 * (tWidth / 3), try + (math.floor((i - 1) / 3) * 26))
+            btn.BackgroundColor3 = part == _G.Settings.TriggerBot.HitPart and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(20, 20, 20)
+            btn.Text = part btn.TextColor3 = part == _G.Settings.TriggerBot.HitPart and Color3.fromRGB(10, 10, 10) or Color3.fromRGB(255, 255, 255) btn.TextSize = 10
+            ApplyCorner(btn, 5)
+            btn.MouseButton1Click:Connect(function()
+                _G.Settings.TriggerBot.HitPart = part
+                for _, child in pairs(tCol2:GetChildren()) do
+                    if child:IsA("TextButton") and table.find(hitParts, child.Text) then
+                        local isSel = child.Text == part
+                        child.BackgroundColor3 = isSel and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(20, 20, 20)
+                        child.TextColor3 = isSel and Color3.fromRGB(10, 10, 10) or Color3.fromRGB(255, 255, 255)
+                    end
+                end
+            end)
+        end
+    end
+
+    do
+        local bigHeadTab = CreateTab("BigHead")
+        local bigHeadScroll = CreateScrollFrame(bigHeadTab, 600)
+        local bhWidth = math.floor((menuWidth - sidebarWidth - 1 - 14 * 3) / 2)
+        local bhy = 14
+        local howItWorks = CreateTextLabel(bigHeadScroll, "HOW IT WORKS  >  Enlarge enemy heads for easier targeting. Adjust size and transparency.", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+        howItWorks.Size = UDim2.new(1, -28, 0, 20)
+        howItWorks.Position = UDim2.fromOffset(14, 4)
+        CreateKeybindRow(bigHeadScroll, bhy, bhWidth, "BIG HEAD SETTINGS")
+        bhy = bhy + 35
+        _G.Settings.BigHead.Enabled = false
+        _G.Settings.BigHead.Size = 0
+        _G.Settings.BigHead.Transparency = 0.5
+        CreateToggleRow(bigHeadScroll, bhy, bhWidth, "Enable Big Head", _G.Settings.BigHead.Enabled, function(val)
+            _G.Settings.BigHead.Enabled = val
+            if not val then
+                for _, otherPlayer in ipairs(Players:GetPlayers()) do
+                    if otherPlayer ~= player and otherPlayer.Character then
+                        for _, partName in ipairs(bigHeadBodyParts) do
+                            local part = otherPlayer.Character:FindFirstChild(partName)
+                            if part and bigHeadOriginalProperties[part] then
+                                local orig = bigHeadOriginalProperties[part]
+                                part.Size = orig.Size
+                                part.Transparency = orig.Transparency
+                                part.CanCollide = orig.CanCollide
+                                part.Massless = orig.Massless
+                                part.Anchored = orig.Anchored
+                                bigHeadOriginalProperties[part] = nil
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+        bhy = bhy + 35
+        CreateSlider(bigHeadScroll, bhy, bhWidth, "Head Size", 0, 50, _G.Settings.BigHead.Size, function(val)
+            _G.Settings.BigHead.Size = val
+        end)
+        bhy = bhy + 55
+        CreateSlider(bigHeadScroll, bhy, bhWidth, "Transparency", 0, 100, math.floor(_G.Settings.BigHead.Transparency * 100), function(val)
+            _G.Settings.BigHead.Transparency = val / 100
+        end)
+        bhy = bhy + 55
+        bigHeadScroll.CanvasSize = UDim2.fromOffset(0, bhy + 50)
+    end
+
+    do
+        local espTab = CreateTab("ESP")
+        local espScroll = CreateScrollFrame(espTab, 700)
+        local espCol1, espCol2, espWidth = GetTwoColumnLayout(espScroll)
+        local howItWorks = CreateTextLabel(espScroll, "HOW IT WORKS  >  Visual overlays on enemies: boxes, health bars, names, tracers, skeleton, and outline.", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+        howItWorks.Size = UDim2.new(1, -28, 0, 20)
+        howItWorks.Position = UDim2.fromOffset(14, 4)
+        local espy = 0
+        CreateKeybindRow(espCol1, espy, espWidth, "ESP - VISUALS") espy = espy + 26
+        CreateToggleRow(espCol1, espy, espWidth, "Enable ESP", _G.Settings.ESP.Enabled, function(v) _G.Settings.ESP.Enabled = v end) espy = espy + 31
+        CreateToggleRow(espCol1, espy, espWidth, "Box ESP", _G.Settings.ESP.Boxes, function(v) _G.Settings.ESP.Boxes = v end) espy = espy + 31
+        CreateToggleRow(espCol1, espy, espWidth, "Show Names", _G.Settings.ESP.Names, function(v) _G.Settings.ESP.Names = v end) espy = espy + 31
+        CreateToggleRow(espCol1, espy, espWidth, "Health Bars", _G.Settings.ESP.Health, function(v) _G.Settings.ESP.Health = v end) espy = espy + 31
+        CreateToggleRow(espCol1, espy, espWidth, "Show Distance", _G.Settings.ESP.Distance, function(v) _G.Settings.ESP.Distance = v end) espy = espy + 31
+        CreateToggleRow(espCol1, espy, espWidth, "Tracers", _G.Settings.ESP.Tracers, function(v) _G.Settings.ESP.Tracers = v end) espy = espy + 31
+        CreateToggleRow(espCol1, espy, espWidth, "Skeleton ESP", _G.Settings.ESP.Skeleton, function(v) _G.Settings.ESP.Skeleton = v end) espy = espy + 31
+        CreateToggleRow(espCol1, espy, espWidth, "Outline ESP", _G.Settings.ESP.Outline, function(v) _G.Settings.ESP.Outline = v end) espy = espy + 31
+        CreateSlider(espCol1, espy, espWidth, "Max Dist", 10, 1000, _G.Settings.ESP.DistMax, function(v) _G.Settings.ESP.DistMax = v end)
+        local espy2 = 0
+        CreateKeybindRow(espCol2, espy2, espWidth, "ESP SETTINGS") espy2 = espy2 + 26
+        CreateToggleRow(espCol2, espy2, espWidth, "Team Check", _G.Settings.ESP.TeamCheck, function(v) _G.Settings.ESP.TeamCheck = v end) espy2 = espy2 + 31
+        CreateButton(espCol2, espy2, espWidth, "Clear ESP Drawings", "CLEAR", function()
+            ClearAllESP()
+        end)
+    end
+
+    do
+        local plt = CreateTab("PlayerList")
+        local pls = CreateScrollFrame(plt, 700)
+        local howItWorks = CreateTextLabel(pls, "HOW IT WORKS  >  See all players in the server. Click Teleport next to a player to warp to them.", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+        howItWorks.Size = UDim2.new(1, -28, 0, 20)
+        howItWorks.Position = UDim2.fromOffset(14, 4)
+        local playerContainer = CreateFrame(pls, UDim2.new(1, -28, 0, 0), UDim2.fromOffset(14, 30), Color3.fromRGB(10, 10, 10), 1)
+        playerContainer.AutomaticSize = Enum.AutomaticSize.Y
+        local function RefreshPlayerList()
+            for _, child in pairs(playerContainer:GetChildren()) do
+                child:Destroy()
+            end
+            local py = 0
+            for _, p in pairs(Players:GetPlayers()) do
+                if p ~= player then
+                    local rowFrame = CreateFrame(playerContainer, UDim2.new(1, 0, 0, 34), UDim2.fromOffset(0, py), Color3.fromRGB(15, 15, 15))
+                    ApplyCorner(rowFrame, 6)
+                    local dist = "?"
+                    if p.Character and p.Character:FindFirstChild("HumanoidRootPart") and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+                        dist = tostring(math.floor((p.Character.HumanoidRootPart.Position - player.Character.HumanoidRootPart.Position).Magnitude)) .. "m"
+                    end
+                    local hp = p.Character and p.Character:FindFirstChildOfClass("Humanoid") and math.floor(p.Character:FindFirstChildOfClass("Humanoid").Health) or "?"
+                    local nameLabel = CreateTextLabel(rowFrame, p.Name .. "  |  HP: " .. tostring(hp) .. "  |  " .. dist, 12, Color3.fromRGB(255, 255, 255))
+                    nameLabel.Size = UDim2.new(1, -80, 1, 0)
+                    nameLabel.Position = UDim2.fromOffset(8, 0)
+                    local tpBtn = Instance.new("TextButton", rowFrame)
+                    tpBtn.Size = UDim2.fromOffset(65, 22)
+                    tpBtn.Position = UDim2.new(1, -72, 0.5, -11)
+                    tpBtn.BackgroundColor3 = Color3.fromRGB(40, 120, 40)
+                    tpBtn.Text = "TP"
+                    tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+                    tpBtn.TextSize = 11
+                    tpBtn.Font = Enum.Font.GothamBold
+                    ApplyCorner(tpBtn, 5)
+                    tpBtn.MouseButton1Click:Connect(function()
+                        if p.Character and p.Character:FindFirstChild("HumanoidRootPart") and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+                            player.Character.HumanoidRootPart.CFrame = p.Character.HumanoidRootPart.CFrame * CFrame.new(0, 0, 5)
+                        end
+                    end)
+                    local stroke = Instance.new("UIStroke", rowFrame)
+                    stroke.Color = Color3.fromRGB(40, 40, 40)
+                    stroke.Thickness = 1
+                    CreateFrame(playerContainer, UDim2.new(1, 0, 0, 1), UDim2.fromOffset(0, py + 34), Color3.fromRGB(40, 40, 40))
+                    py = py + 38
+                end
+            end
+            if py == 0 then
+                local emptyLabel = CreateTextLabel(playerContainer, "No other players found", 14, Color3.fromRGB(255, 255, 255))
+                emptyLabel.Size = UDim2.new(1, 0, 0, 30)
+                emptyLabel.Position = UDim2.fromOffset(0, 0)
+                emptyLabel.TextXAlignment = Enum.TextXAlignment.Center
+            end
+            playerContainer.AutomaticSize = Enum.AutomaticSize.Y
+        end
+        task.spawn(function()
+            while task.wait(1) do
+                pcall(RefreshPlayerList)
+            end
+        end)
+    end
+
+    do
+        local gunModeTab = CreateTab("GunMode")
+        local gunScroll = CreateScrollFrame(gunModeTab, 0)
+        local gCol1, _, gWidth = GetTwoColumnLayout(gunScroll)
+        local howItWorks = CreateTextLabel(gunScroll, "HOW IT WORKS  >  Modify weapon behavior: rapid fire, no recoil, and infinite ammo.", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+        howItWorks.Size = UDim2.new(1, -28, 0, 20)
+        howItWorks.Position = UDim2.fromOffset(14, 4)
+        local gy = 20
+        CreateKeybindRow(gCol1, gy, gWidth, "GUN MODS") gy = gy + 35
+        CreateToggleRow(gCol1, gy, gWidth, "Rapid Fire", _G.Settings.RapidFireEnabled, function(v) _G.Settings.RapidFireEnabled = v ApplyGunMods() end) gy = gy + 35
+        CreateToggleRow(gCol1, gy, gWidth, "No Recoil", _G.Settings.NoRecoilEnabled, function(v) _G.Settings.NoRecoilEnabled = v ApplyGunMods() end) gy = gy + 35
+        CreateToggleRow(gCol1, gy, gWidth, "Infinite Ammo", _G.Settings.InfAmmoEnabled, function(v) _G.Settings.InfAmmoEnabled = v ApplyGunMods() end) gy = gy + 35
+        CreateSlider(gCol1, gy, gWidth, "Custom Ammo", 10, 999999, _G.Settings.CustomAmmoAmount, function(val) _G.Settings.CustomAmmoAmount = val if _G.Settings.InfAmmoEnabled then ApplyGunMods() end end)
+    end
+
+    do
+        local teleportTab = CreateTab("Teleport")
+        local tpScroll = CreateScrollFrame(teleportTab, 700)
+        local tpWidth = math.floor((menuWidth - sidebarWidth - 1 - 14 * 3) / 2)
+        local howItWorksW = CreateTextLabel(tpScroll, "HOW IT WORKS  >  Pick a city below, then choose a location and click Teleport to warp there.", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+        howItWorksW.Size = UDim2.new(1, -28, 0, 20)
+        howItWorksW.Position = UDim2.fromOffset(14, 4)
+        local cities = {
+            { name = "Synced",     color = Color3.fromRGB(100, 180, 255), locations = {
+                { name = "GunShop",   pos = Vector3.new(50, 20, 30) },
+                { name = "Bank",      pos = Vector3.new(70, 20, 10) },
+                { name = "Hospital",  pos = Vector3.new(30, 20, 50) },
+            }},
+            { name = "Dominion",   color = Color3.fromRGB(255, 150, 100), locations = {
+                { name = "GunShop",   pos = Vector3.new(500, 20, 500) },
+                { name = "Market",    pos = Vector3.new(520, 20, 480) },
+                { name = "Garage",    pos = Vector3.new(480, 20, 520) },
+            }},
+            { name = "SkyLine",    color = Color3.fromRGB(150, 255, 150), locations = {
+                { name = "GunShop",   pos = Vector3.new(-300, 20, -300) },
+                { name = "RoofTop",   pos = Vector3.new(-280, 80, -280) },
+                { name = "Park",      pos = Vector3.new(-320, 20, -320) },
+            }},
+        }
+        local selectedCity = nil
+        local selectedLocation = nil
+        local tpColLeft = CreateFrame(tpScroll, UDim2.fromOffset(tpWidth, 600), UDim2.fromOffset(14, 30), Color3.fromRGB(10, 10, 10), 1)
+        tpColLeft.AutomaticSize = Enum.AutomaticSize.Y
+        local cityLabel = CreateTextLabel(tpColLeft, "SELECT CITY", 12, Color3.fromRGB(255, 255, 255), true)
+        cityLabel.Size = UDim2.new(1, -10, 0, 24)
+        cityLabel.Position = UDim2.fromOffset(6, 0)
+        local cityY = 30
+        local cityButtons = {}
+        for _, city in ipairs(cities) do
+            local btn = Instance.new("TextButton", tpColLeft)
+            btn.Size = UDim2.new(1, -12, 0, 32)
+            btn.Position = UDim2.fromOffset(6, cityY)
+            btn.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+            btn.Text = "  " .. city.name
+            btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+            btn.TextSize = 12
+            btn.Font = Enum.Font.GothamBold
+            btn.TextXAlignment = Enum.TextXAlignment.Left
+            ApplyCorner(btn, 6)
+            local stroke = Instance.new("UIStroke", btn)
+            stroke.Color = Color3.fromRGB(40, 40, 40)
+            stroke.Thickness = 1
+            local icon = CreateFrame(btn, UDim2.fromOffset(6, 6), UDim2.fromOffset(8, 13), city.color)
+            ApplyCorner(icon, 3)
+            btn.MouseButton1Click:Connect(function()
+                selectedCity = city
+                selectedLocation = nil
+                for _, b in pairs(cityButtons) do
+                    b.btn.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+                    b.stroke.Color = Color3.fromRGB(40, 40, 40)
+                end
+                btn.BackgroundColor3 = Color3.fromRGB(30, 25, 40)
+                stroke.Color = city.color
+                RefreshLocations(city)
+            end)
+            table.insert(cityButtons, { btn = btn, stroke = stroke, city = city })
+            cityY = cityY + 38
+        end
+        local tpColRight = CreateFrame(tpScroll, UDim2.fromOffset(tpWidth, 600), UDim2.fromOffset(14 * 2 + tpWidth, 30), Color3.fromRGB(10, 10, 10), 1)
+        tpColRight.AutomaticSize = Enum.AutomaticSize.Y
+        local locationLabel = CreateTextLabel(tpColRight, "SELECT LOCATION", 12, Color3.fromRGB(255, 255, 255), true)
+        locationLabel.Size = UDim2.new(1, -10, 0, 24)
+        locationLabel.Position = UDim2.fromOffset(6, 0)
+        local locationContainer = Instance.new("Frame", tpColRight)
+        locationContainer.Size = UDim2.new(1, -12, 0, 0)
+        locationContainer.Position = UDim2.fromOffset(6, 30)
+        locationContainer.BackgroundTransparency = 1
+        locationContainer.AutomaticSize = Enum.AutomaticSize.Y
+        local tpBtnFrame = CreateFrame(tpColRight, UDim2.new(1, -12, 0, 44), UDim2.fromOffset(6, 68), Color3.fromRGB(10, 10, 10), 1)
+        tpBtnFrame.Visible = false
+        local tpBtn = Instance.new("TextButton", tpBtnFrame)
+        tpBtn.Size = UDim2.new(1, 0, 1, 0)
+        tpBtn.BackgroundColor3 = Color3.fromRGB(40, 180, 40)
+        tpBtn.Text = ">  TELEPORT NOW"
+        tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        tpBtn.TextSize = 13
+        tpBtn.Font = Enum.Font.GothamBold
+        ApplyCorner(tpBtn, 8)
+        local tpStroke = Instance.new("UIStroke", tpBtn)
+        tpStroke.Color = Color3.fromRGB(60, 220, 60)
+        tpStroke.Thickness = 1.5
+        local tpLabel = CreateTextLabel(tpBtnFrame, "", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Center)
+        tpLabel.Size = UDim2.new(1, 0, 0, 16)
+        tpLabel.Position = UDim2.new(0, 0, 1, 2)
+        local function TeleportTo(pos)
+            local char = player.Character
+            if char and char:FindFirstChild("HumanoidRootPart") then
+                char.HumanoidRootPart.CFrame = CFrame.new(pos)
+            end
+        end
+        function RefreshLocations(city)
+            for _, child in pairs(locationContainer:GetChildren()) do
+                child:Destroy()
+            end
+            if not city then tpBtnFrame.Visible = false return end
+            local locY = 0
+            for _, loc in ipairs(city.locations) do
+                local btn = Instance.new("TextButton", locationContainer)
+                btn.Size = UDim2.new(1, 0, 0, 28)
+                btn.Position = UDim2.fromOffset(0, locY)
+                btn.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+                btn.Text = "  " .. loc.name
+                btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+                btn.TextSize = 11
+                btn.Font = Enum.Font.Gotham
+                btn.TextXAlignment = Enum.TextXAlignment.Left
+                ApplyCorner(btn, 5)
+                local stroke = Instance.new("UIStroke", btn)
+                stroke.Color = Color3.fromRGB(40, 40, 40)
+                stroke.Thickness = 1
+                btn.MouseButton1Click:Connect(function()
+                    selectedLocation = loc
+                    for _, child in pairs(locationContainer:GetChildren()) do
+                        if child:IsA("TextButton") then
+                            child.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+                            local chStroke = child:FindFirstChildWhichIsA("UIStroke")
+                            if chStroke then chStroke.Color = Color3.fromRGB(40, 40, 40) end
+                        end
+                    end
+                    btn.BackgroundColor3 = Color3.fromRGB(30, 30, 50)
+                    local chStroke = btn:FindFirstChildWhichIsA("UIStroke")
+                    if chStroke then chStroke.Color = Color3.fromRGB(100, 150, 255) end
+                    tpBtnFrame.Visible = true
+                    tpLabel.Text = city.name .. " > " .. loc.name .. " (" .. math.floor(loc.pos.X) .. ", " .. math.floor(loc.pos.Y) .. ", " .. math.floor(loc.pos.Z) .. ")"
+                end)
+                locY = locY + 34
+            end
+            locationContainer.AutomaticSize = Enum.AutomaticSize.Y
+            tpBtnFrame.Visible = false
+        end
+        tpBtn.MouseButton1Click:Connect(function()
+            if selectedCity and selectedLocation then
+                TeleportTo(selectedLocation.pos)
+            end
+        end)
+        if cities[1] then
+            local firstBtn = cityButtons[1]
+            if firstBtn then
+                firstBtn.btn.BackgroundColor3 = Color3.fromRGB(30, 25, 40)
+                firstBtn.stroke.Color = cities[1].color
+                selectedCity = cities[1]
+                RefreshLocations(cities[1])
+            end
+        end
+    end
+
+    do
+        local settingsTab = CreateTab("Settings")
+        local settingsScroll = CreateScrollFrame(settingsTab, 600)
+        local sCol1, sCol2, sWidth = GetTwoColumnLayout(settingsScroll)
+        local sey = 20
+        local howItWorksS = CreateTextLabel(settingsScroll, "HOW IT WORKS  >  Configure your menu behavior, reconnect utilities, and system controls here.", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+        howItWorksS.Size = UDim2.new(1, -28, 0, 20)
+        howItWorksS.Position = UDim2.fromOffset(14, 4)
+        CreateKeybindRow(sCol1, sey, sWidth, "CONNECTION")
+        sey = sey + 30
+        CreateButton(sCol1, sey, sWidth, "Rejoin Server", "REJOIN", function()
+            local ts = game:GetService("TeleportService")
+            pcall(function() ts:Teleport(game.PlaceId, player) end)
+        end)
+        sey = sey + 35
+        CreateButton(sCol1, sey, sWidth, "Server Hop", "HOP", function()
+            pcall(function() game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId) end)
+        end)
+        sey = sey + 35
+        CreateButton(sCol1, sey, sWidth, "Copy Server ID", "COPY", function()
+            pcall(function() setclipboard(tostring(game.JobId)) end)
+        end)
+        sey = sey + 35
+        CreateKeybindRow(sCol1, sey, sWidth, "SYSTEM")
+        sey = sey + 30
+        CreateButton(sCol1, sey, sWidth, "Clear Console", "CLEAR", function()
+            pcall(function() rconsoleclear() end)
+        end)
+        sey = sey + 35
+        CreateButton(sCol1, sey, sWidth, "Reset Character", "RESET", function()
+            local char = player.Character
+            if char and char:FindFirstChildOfClass("Humanoid") then
+                char.Humanoid.Health = 0
+            end
+        end)
+        sey = sey + 35
+        local antiAFK = false
+        CreateButton(sCol1, sey, sWidth, "Toggle Anti-AFK", "OFF", function(btn)
+            antiAFK = not antiAFK
+            btn.Text = antiAFK and "ON" or "OFF"
+            btn.BackgroundColor3 = antiAFK and Color3.fromRGB(40, 180, 40) or Color3.fromRGB(20, 20, 20)
+        end)
+        sey = sey + 35
+        local sey2 = 20
+        CreateKeybindRow(sCol2, sey2, sWidth, "KEYBINDS")
+        sey2 = sey2 + 30
+        local lbl1 = CreateTextLabel(sCol2, "Menu Toggle:  INS (Insert)", 11, Color3.fromRGB(255, 255, 255))
+        lbl1.Size = UDim2.new(1, -10, 0, 20); lbl1.Position = UDim2.fromOffset(6, sey2)
+        sey2 = sey2 + 22
+        local lbl2 = CreateTextLabel(sCol2, "Aimbot Key:  MB2 (Right Click)", 11, Color3.fromRGB(255, 255, 255))
+        lbl2.Size = UDim2.new(1, -10, 0, 20); lbl2.Position = UDim2.fromOffset(6, sey2)
+        sey2 = sey2 + 22
+        local lbl3 = CreateTextLabel(sCol2, "Trigger Key:  X (configurable)", 11, Color3.fromRGB(255, 255, 255))
+        lbl3.Size = UDim2.new(1, -10, 0, 20); lbl3.Position = UDim2.fromOffset(6, sey2)
+        sey2 = sey2 + 22
+        local lbl4 = CreateTextLabel(sCol2, "Big Head Apply:  B", 11, Color3.fromRGB(255, 255, 255))
+        lbl4.Size = UDim2.new(1, -10, 0, 20); lbl4.Position = UDim2.fromOffset(6, sey2)
+        sey2 = sey2 + 30
+        CreateKeybindRow(sCol2, sey2, sWidth, "ABOUT")
+        sey2 = sey2 + 30
+        local lbl5 = CreateTextLabel(sCol2, "PVP Menu v2.0", 12, Color3.fromRGB(255, 255, 255))
+        lbl5.Size = UDim2.new(1, -10, 0, 20); lbl5.Position = UDim2.fromOffset(6, sey2)
+        sey2 = sey2 + 22
+        local lbl6 = CreateTextLabel(sCol2, "Coded by renz", 10, Color3.fromRGB(255, 255, 255))
+        lbl6.Size = UDim2.new(1, -10, 0, 20); lbl6.Position = UDim2.fromOffset(6, sey2)
+        sey2 = sey2 + 22
+        local lbl7 = CreateTextLabel(sCol2, "All features work on supported", 10, Color3.fromRGB(255, 255, 255))
+        lbl7.Size = UDim2.new(1, -10, 0, 20); lbl7.Position = UDim2.fromOffset(6, sey2)
+        sey2 = sey2 + 18
+        local lbl8 = CreateTextLabel(sCol2, "games (Vexium / Aladia / etc)", 10, Color3.fromRGB(255, 255, 255))
+        lbl8.Size = UDim2.new(1, -10, 0, 20); lbl8.Position = UDim2.fromOffset(6, sey2)
+    end
+
+    do
+        local localMainTab = CreateTab("Main")
+        local localMainScroll = CreateScrollFrame(localMainTab, 700)
+        local lCol1, lCol2, lWidth = GetTwoColumnLayout(localMainScroll)
+        local lmy = 20
+        local howItWorksL = CreateTextLabel(localMainScroll, "HOW IT WORKS  >  Toggle local player modifications like walkspeed, jump, noclip, and fly.", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+        howItWorksL.Size = UDim2.new(1, -28, 0, 20)
+        howItWorksL.Position = UDim2.fromOffset(14, 4)
+        CreateKeybindRow(lCol1, lmy, lWidth, "MOVEMENT BOOSTS")
+        lmy = lmy + 30
+        CreateToggleRow(lCol1, lmy, lWidth, "Speed Enabled", _G.Settings.SpeedEnabled, function(v) _G.Settings.SpeedEnabled = v end)
+        lmy = lmy + 35
+        CreateSlider(lCol1, lmy, lWidth, "WalkSpeed", 16, 250, _G.Settings.WalkSpeed, function(v) _G.Settings.WalkSpeed = v end)
+        lmy = lmy + 55
+        CreateToggleRow(lCol1, lmy, lWidth, "Jump Enabled", _G.Settings.JumpEnabled, function(v) _G.Settings.JumpEnabled = v end)
+        lmy = lmy + 35
+        CreateSlider(lCol1, lmy, lWidth, "Jump Power", 50, 500, _G.Settings.JumpPower, function(v) _G.Settings.JumpPower = v end)
+        local lmy2 = 20
+        CreateKeybindRow(lCol2, lmy2, lWidth, "PHYSICS OVERRIDES")
+        lmy2 = lmy2 + 30
+        CreateToggleRow(lCol2, lmy2, lWidth, "Infinite Jump", _G.Settings.InfJump, function(v) _G.Settings.InfJump = v end)
+        lmy2 = lmy2 + 35
+        CreateToggleRow(lCol2, lmy2, lWidth, "NoClip", _G.Settings.NoClip, function(v) _G.Settings.NoClip = v end)
+        lmy2 = lmy2 + 35
+        CreateToggleRow(lCol2, lmy2, lWidth, "Fly Enabled", _G.Settings.FlyEnabled, function(v) _G.Settings.FlyEnabled = v end)
+        lmy2 = lmy2 + 35
+        CreateSlider(lCol2, lmy2, lWidth, "Fly Speed", 5, 200, _G.Settings.FlySpeed, function(v) _G.Settings.FlySpeed = v end)
+        lmy2 = lmy2 + 55
+        local lblFly = CreateTextLabel(lCol2, "Fly Key: F  |  Freecam Key: V", 10, Color3.fromRGB(255, 255, 255))
+        lblFly.Size = UDim2.new(1, -10, 0, 20)
+        lblFly.Position = UDim2.fromOffset(6, lmy2)
+    end
+
+    do
+        local movTab = CreateTab("Movement")
+        local movScroll = CreateScrollFrame(movTab, 700)
+        local movLabel = CreateTextLabel(movScroll, "HOW IT WORKS  >  Advanced movement controls and keybinds for flying and freecam.", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+        movLabel.Size = UDim2.new(1, -28, 0, 20)
+        movLabel.Position = UDim2.fromOffset(14, 4)
+        local movText = CreateTextLabel(movScroll, "Movement controls are in the Local > Main tab.", 14, Color3.fromRGB(255, 255, 255))
+        movText.Size = UDim2.new(1, -28, 0, 400)
+        movText.Position = UDim2.fromOffset(14, 30)
+    end
+
+    do
+        local shopTab = CreateTab("Shop")
+        local shopScroll = CreateScrollFrame(shopTab, 700)
+        local shopLabel = CreateTextLabel(shopScroll, "HOW IT WORKS  >  Shop/exploit utilities for the game (depends on game support).", 10, Color3.fromRGB(255, 255, 255), false, Enum.TextXAlignment.Left)
+        shopLabel.Size = UDim2.new(1, -28, 0, 20)
+        shopLabel.Position = UDim2.fromOffset(14, 4)
+        local shopText = CreateTextLabel(shopScroll, "Shop exploit features coming soon.", 14, Color3.fromRGB(255, 255, 255))
+        shopText.Size = UDim2.new(1, -28, 0, 400)
+        shopText.Position = UDim2.fromOffset(14, 30)
+    end
+
+    local customizationFrames = {}
+    local customizationMap = {
+        Shirts = { dataFunc = GetShirts, changeFunc = ChangeShirt }, Hairs = { dataFunc = GetHairs, changeFunc = ChangeHair },
+        ExShirts = { dataFunc = GetExclusiveShirts, changeFunc = ChangeShirt }, ExHairs = { dataFunc = GetExclusiveHairs, changeFunc = ChangeHair },
+        ExFaces = { dataFunc = GetExclusiveFaces, changeFunc = ChangeFace }
+    }
+
+    function PopulateCustomizationTab(subKey)
+        local frame = customizationFrames[subKey] if not frame then return end
+        for _, child in pairs(frame:GetChildren()) do if child:IsA("ScrollingFrame") or child:IsA("TextLabel") then child:Destroy() end end
+        local info = customizationMap[subKey] if not info then return end
+        local items = info.dataFunc() local changeFunc = info.changeFunc
+        if #items == 0 then
+            local empty = CreateTextLabel(frame, "No items available", 14, Color3.fromRGB(255, 255, 255))
+            empty.Size = UDim2.new(1, 0, 1, 0) empty.TextXAlignment = Enum.TextXAlignment.Center
+            return
+        end
+        local scroll = Instance.new("ScrollingFrame", frame)
+        scroll.Size = UDim2.new(1, -20, 1, -20) scroll.Position = UDim2.fromOffset(10, 10)
+        scroll.BackgroundTransparency = 1
+        local layout = Instance.new("UIListLayout", scroll) layout.Padding = UDim.new(0, 6)
+        for _, itemName in ipairs(items) do
+            local btn = Instance.new("TextButton", scroll)
+            btn.Size = UDim2.new(1, -10, 0, 30) btn.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+            btn.Text = itemName btn.TextColor3 = Color3.fromRGB(255, 255, 255) btn.TextXAlignment = Enum.TextXAlignment.Left
+            ApplyCorner(btn, 5)
+            btn.MouseButton1Click:Connect(function() changeFunc(itemName) end)
+        end
+    end
+
+    for key, _ in pairs(customizationMap) do customizationFrames[key] = CreateTab(key) end
+
+    PopulateNav()
+    SwitchNav("Combat")
+
+    do
+        local miniGui = Instance.new("ScreenGui")
+        miniGui.Name = GetName() .. "_mini"
+        miniGui.ResetOnSpawn = false
+        miniGui.DisplayOrder = 999998
+        miniGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        miniGui.IgnoreGuiInset = true
+        pcall(function() miniGui.Parent = game:GetService("CoreGui") end)
+        if not miniGui.Parent then miniGui.Parent = player:WaitForChild("PlayerGui") end
+        local miniFrame = CreateFrame(miniGui, UDim2.fromOffset(48, 48), UDim2.new(0.5, -24, 0.5, -24), Color3.fromRGB(20, 14, 32))
+        ApplyCorner(miniFrame, 12)
+        local miniGrad = Instance.new("UIGradient", miniFrame)
+        miniGrad.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(30, 22, 50)), ColorSequenceKeypoint.new(1, Color3.fromRGB(15, 10, 25))})
+        miniGrad.Rotation = 135
+        local miniStroke = Instance.new("UIStroke", miniFrame)
+        miniStroke.Color = Color3.fromRGB(100, 100, 100)
+        miniStroke.Thickness = 1.5
+        local miniIcon = CreateFrame(miniFrame, UDim2.fromOffset(18, 18), UDim2.new(0.5, -9, 0.5, -9), Color3.fromRGB(255, 255, 255))
+        ApplyCorner(miniIcon, 4)
+        local miniBtn = Instance.new("TextButton", miniFrame)
+        miniBtn.Size = UDim2.new(1, 0, 1, 0)
+        miniBtn.BackgroundTransparency = 1
+        miniBtn.Text = ""
+        miniFrame.Visible = false
+        miniBtn.MouseButton1Click:Connect(function()
+            mainFrame.Visible = true
+            miniFrame.Visible = false
+        end)
+        local miniDragging = false
+        local miniDragStart, miniDragOffset
+        miniBtn.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                miniDragging = true
+                miniDragStart = input.Position
+                miniDragOffset = miniFrame.Position
+            end
+        end)
+        miniBtn.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                miniDragging = false
+            end
+        end)
+        UserInputService.InputChanged:Connect(function(input)
+            if miniDragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+                local delta = input.Position - miniDragStart
+                miniFrame.Position = UDim2.new(miniDragOffset.X.Scale, miniDragOffset.X.Offset + delta.X, miniDragOffset.Y.Scale, miniDragOffset.Y.Offset + delta.Y)
+            end
+        end)
+    end
+
+    UserInputService.InputBegan:Connect(function(input, gpe)
+        if gpe then return end
+        if input.KeyCode == _G.Settings.MenuKey then
+            mainFrame.Visible = not mainFrame.Visible
+            local mini = screenGui.Parent:FindFirstChild(GetName() .. "_mini") or game:GetService("CoreGui"):FindFirstChild(GetName() .. "_mini")
+            if mini and mini:FindFirstChildWhichIsA("Frame") then
+                mini:FindFirstChildWhichIsA("Frame").Visible = not mainFrame.Visible
+            end
+        end
+    end)
+
+    mainFrame.Visible = true
+    return mainFrame
+end
+
+CreateMenu()
